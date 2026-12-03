@@ -45,6 +45,8 @@ from modules.pitch_orientation import (
     sandwich_spell_keep_indices,
     resolve_goalkeeper_teams,
     smooth_possession_codes,
+    lookup_attack_directions,
+    normalize_to_attack_right,
 )
 
 
@@ -714,30 +716,60 @@ class MatchAnalyzer:
         return timeline_df, stats
 
     # ----------------------------------------------------------------
-    def detect_passes(self, timeline_df: pd.DataFrame) -> Dict[str, Any]:
-        """
-        Top kontrolündeki oyuncu geçişlerinden başarılı pasları, top kayıplarını
-        ve takım pas ağını (pass network) çıkarır.
-        """
-        empty_summary = {
-            "mode": "pitch_meters" if self.is_calibrated else "pixel_fallback",
-            "total_completed_passes": 0,
-            "total_turnovers": 0,
-            "team_stats": {
-                "Team A": {"completed_passes": 0, "turnovers": 0, "attempted_passes": 0, "pass_accuracy_pct": 0.0},
-                "Team B": {"completed_passes": 0, "turnovers": 0, "attempted_passes": 0, "pass_accuracy_pct": 0.0},
-            },
-            "pass_network": [],
-            "top_pass_connections": [],
-            "events": [],
-        }
+    @staticmethod
+    def _parse_attack_dir_int(val: Any) -> Optional[int]:
+        """'+1'/'-1' veya '+x'/'-x' hücum yönünü +1 / -1 tam sayısına (veya None) çevirir."""
+        if val is None:
+            return None
+        if isinstance(val, str):
+            s = val.strip().lower()
+            if s in ("+x", "1", "+1"):
+                return 1
+            if s in ("-x", "-1"):
+                return -1
+            return None
+        try:
+            fv = int(val)
+            return 1 if fv >= 0 else -1
+        except (TypeError, ValueError):
+            return None
+
+    def _resolve_attack_dir_for_frame(
+        self,
+        halves: Optional[List[Dict[str, Any]]],
+        team: Optional[str],
+        frame_idx: int,
+    ) -> Optional[int]:
+        """Verilen takım ve kare numarası için devre hücum yönünü (+1 / -1) döndürür."""
+        if not halves or team not in ("Team A", "Team B"):
+            return None
+        if len(halves) == 1:
+            h = halves[0]
+            if h.get("detection_reason") == "default":
+                return None
+            return self._parse_attack_dir_int((h.get("attack_directions") or {}).get(team))
+        for idx_h, h in enumerate(halves):
+            hs = int(h["start_frame"])
+            he = int(h["end_frame"])
+            in_half = (
+                frame_idx <= he if idx_h == 0
+                else (frame_idx >= hs if idx_h == len(halves) - 1 else (hs <= frame_idx <= he))
+            )
+            if in_half:
+                if h.get("detection_reason") == "default":
+                    return None
+                return self._parse_attack_dir_int((h.get("attack_directions") or {}).get(team))
+        return None
+
+    def _extract_spells(self, timeline_df: pd.DataFrame) -> List[Dict[str, Any]]:
+        """Top kontrol zaman serisinden sandviç filtresi uygulanmış sahiplik periyotlarını (spell) çıkarır."""
         if timeline_df is None or timeline_df.empty or "smoothed_track_id" not in timeline_df.columns:
-            return empty_summary
+            return []
 
         tid_codes, tid_list = _encode_clean_strings(timeline_df["smoothed_track_id"])
         valid = tid_codes >= 0
         if not valid.any():
-            return empty_summary
+            return []
 
         c_tids = tid_codes[valid]
         team_codes, team_list = (
@@ -758,20 +790,11 @@ class MatchAnalyzer:
         kin = self._last_kinematic_info
         if kin is not None:
             min_control_frames = int(kin["min_control_frames"])
-            min_pass_duration_sec = float(kin["min_pass_duration_sec"])
-            max_pass_speed = float(kin["max_pass_speed"])
-            disc_starts = kin["discontinuity_starts"]
-            disc_ends = kin["discontinuity_ends"]
         else:
-            scale = 1.0 if self.is_calibrated else compute_pixel_scale_px_per_m(self._compute_bounds())
             min_control_frames = max(
                 int(getattr(config, "POSSESSION_MIN_CONTROL_FRAMES", 2)),
                 int(round(float(getattr(config, "POSSESSION_MIN_CONTROL_SEC", 0.08)) * self.fps)),
             )
-            min_pass_duration_sec = float(getattr(config, "PASS_MIN_DURATION_SEC", 0.08))
-            max_pass_speed = float(getattr(config, "PASS_MAX_SPEED_MPS", 42.0)) * scale
-            disc_starts = np.empty(0, dtype=np.int64)
-            disc_ends = np.empty(0, dtype=np.int64)
 
         spells: List[Dict[str, Any]] = []
         for st, en in zip(spell_starts, spell_ends):
@@ -804,7 +827,50 @@ class MatchAnalyzer:
             [sp["team"] for sp in spells],
             self.fps,
         )
-        spells = [spells[k] for k in keep_idx]
+        return [spells[k] for k in keep_idx]
+
+    # ----------------------------------------------------------------
+    def detect_passes(
+        self,
+        timeline_df: pd.DataFrame,
+        halves: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Top kontrolündeki oyuncu geçişlerinden başarılı pasları, top kayıplarını
+        ve takım pas ağını (pass network) çıkarır.
+        """
+        empty_summary = {
+            "mode": "pitch_meters" if self.is_calibrated else "pixel_fallback",
+            "total_completed_passes": 0,
+            "total_turnovers": 0,
+            "team_stats": {
+                "Team A": {"completed_passes": 0, "turnovers": 0, "attempted_passes": 0, "pass_accuracy_pct": 0.0},
+                "Team B": {"completed_passes": 0, "turnovers": 0, "attempted_passes": 0, "pass_accuracy_pct": 0.0},
+            },
+            "pass_network": [],
+            "top_pass_connections": [],
+            "events": [],
+        }
+        spells = self._extract_spells(timeline_df)
+        if not spells:
+            return empty_summary
+
+        kin = self._last_kinematic_info
+        if kin is not None:
+            min_pass_duration_sec = float(kin["min_pass_duration_sec"])
+            max_pass_speed = float(kin["max_pass_speed"])
+            disc_starts = kin["discontinuity_starts"]
+            disc_ends = kin["discontinuity_ends"]
+        else:
+            scale = 1.0 if self.is_calibrated else compute_pixel_scale_px_per_m(self._compute_bounds())
+            min_pass_duration_sec = float(getattr(config, "PASS_MIN_DURATION_SEC", 0.08))
+            max_pass_speed = float(getattr(config, "PASS_MAX_SPEED_MPS", 42.0)) * scale
+            disc_starts = np.empty(0, dtype=np.int64)
+            disc_ends = np.empty(0, dtype=np.int64)
+
+        resolved_halves = halves
+        if self.is_calibrated and resolved_halves is None:
+            _, _, resolved_halves = self._get_resolved_teams_and_halves(use_calibrated=True)
 
         min_move = (
             float(config.PASS_MIN_BALL_MOVE_M)
@@ -845,6 +911,11 @@ class MatchAnalyzer:
                 event_type = "turnover"
                 team_counts[s1["team"]]["turnovers"] += 1
 
+            attack_dir = (
+                self._resolve_attack_dir_for_frame(resolved_halves, s1["team"], int(s1["end_frame"]))
+                if self.is_calibrated
+                else None
+            )
             events.append({
                 "event_type": event_type,
                 "from_track_id": s1["track_id"],
@@ -853,8 +924,15 @@ class MatchAnalyzer:
                 "to_team": s2["team"],
                 "start_frame": s1["end_frame"],
                 "end_frame": s2["start_frame"],
+                "start_time_sec": round(float(s1["end_frame"]) / self.fps, 3),
+                "end_time_sec": round(float(s2["start_frame"]) / self.fps, 3),
                 "duration_sec": round(gap_sec, 2),
                 "distance": round(move_dist, 2) if (self.is_calibrated or self.allow_pixel_fallback) else None,
+                "start_x": round(float(s1["end_x"]), 2) if self.is_calibrated else None,
+                "start_y": round(float(s1["end_y"]), 2) if self.is_calibrated else None,
+                "end_x": round(float(s2["start_x"]), 2) if self.is_calibrated else None,
+                "end_y": round(float(s2["start_y"]), 2) if self.is_calibrated else None,
+                "attack_dir": attack_dir,
             })
 
         team_stats: Dict[str, Dict[str, Any]] = {}
