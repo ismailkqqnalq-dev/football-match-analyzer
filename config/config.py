@@ -633,6 +633,11 @@ PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
 HALFTIME_MIN_GAP_SEC = 60.0
 HALFTIME_MIN_FRAMES_FOR_SWAP = 60
+# Pres metrikleri (P4-2): top sahibine yaklasma mesafesi, sonuc penceresi, karsi pres ve PPDA bolgesi
+PRESS_RADIUS_M = 3.0            # Rakip oyuncunun top sahibine bu mesafeden (m) yakinlasmasi pres baslatir
+PRESS_OUTCOME_SEC = 3.0         # Pres baslangicindan sonra sonucun (won/lost/none) izlenecegi pencere (sn)
+COUNTERPRESS_SEC = 5.0          # Top kaybi sonrasinda karsi pres ve geri kazanim penceresi (sn)
+PPDA_DEFENSIVE_ZONE_RATIO = 0.60  # PPDA proxy icin rakibin kendi sahasinin ilk %60'i (0..63 m)
 
 # ------------------------------------------------------------------
 # TAKTİK VE SCOUTING MAKİNE ÖĞRENMESİ MOTORU (ADIM 8) AYARLARI

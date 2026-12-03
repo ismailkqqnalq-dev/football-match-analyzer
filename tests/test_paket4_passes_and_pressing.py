@@ -177,3 +177,137 @@ def test_p4_1_uncalibrated_events_keep_coords_and_attack_dir_none():
         assert ev["attack_dir"] is None
         assert ev["start_time_sec"] == pytest.approx(ev["start_frame"] / 25.0, abs=0.002)
         assert ev["end_time_sec"] == pytest.approx(ev["end_frame"] / 25.0, abs=0.002)
+
+
+# ------------------------------------------------------------------
+# P4-2: Pres, karsi pres, PPDA proxy ve savunma hatti / kompaktlik
+# ------------------------------------------------------------------
+
+def test_p4_2_pressing_radius_dedup_and_won_outcome():
+    """3 m icine giren rakip pres sayilir, 4 m'deki sayilmaz, ayni periyotta tekrar sayilmaz."""
+    fps = 25.0
+    rows = []
+    # 0..10: A1 topa sahip (30, 34). B1 f=2..6 arasi 2.0 m mesafede -> 1 pres!
+    # B2 tum periyotta 4.0 m mesafede -> 0 pres!
+    # f=11..15: top B1'e geciyor (36, 34) -> 3 sn penceresinde B kazandi (outcome="won")
+    for f in range(16):
+        rows.append(_make_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps, True))
+        a1_x = 30.0 if f <= 10 else 25.0
+        rows.append(_make_row(f, "A1", "player", "Team A", a1_x, 34.0, fps, True))
+        b1_x = 32.0 if 2 <= f <= 10 else 36.0
+        rows.append(_make_row(f, "B1", "player", "Team B", b1_x, 34.0, fps, True))
+        rows.append(_make_row(f, "B2", "player", "Team B", 30.0, 38.0, fps, True))  # hep 4.0 m
+        if f <= 6:
+            bx = 30.0
+        elif f <= 10:
+            bx = 30.0 + ((f - 6) / 5.0) * 6.0
+        else:
+            bx = 36.0
+        rows.append(_make_row(f, "ball", "ball", "Team A", bx, 34.0, fps, True))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    pr = analyzer.compute_pressing(tl, ps)
+
+    assert pr["status"] == "ok"
+    assert "ppda_note" in pr and "faul" in pr["ppda_note"].lower()
+    # Yalnizca B1 bir kez sayilmali (A1 spell'inde B2 4 m'de oldugu icin haric)
+    assert len(pr["events"]) == 1
+    ev = pr["events"][0]
+    assert ev["track_id"] == "B1"
+    assert ev["team"] == "Team B"
+    assert ev["frame_idx"] == 2
+    assert ev["outcome"] == "won"
+    assert pr["team_stats"]["Team B"]["pressures"] == 1
+    assert pr["team_stats"]["Team B"]["pressures_won"] == 1
+    assert pr["team_stats"]["Team B"]["press_success_pct"] == 100.0
+
+
+def test_p4_2_counterpress_window_and_ppda_proxy():
+    """Top kaybi sonrasi 5 sn icinde pres varsa karsi pres sayilir, disindaki sayilmaz; PPDA ilk %60'ta hesaplanir."""
+    fps = 10.0
+    rows = []
+    # f=0..5: A1 (30, 34) -> f=6..15 top A2 (45, 34)'ye gider (isabetli pas #1, Team A ilk %60 bolgesinde)
+    # f=16..21: A2 tutar -> f=22..32 top B1 (55, 34)'e gider -> turnover (end_frame=33)
+    # f=40..44 (loss + 0.7s <= 5s): A2, B1'e 2 m yaklasir -> karsi pres #1 (is_counterpress=True, outcome="won")
+    # f=45..52: top A2'de -> f=53..120: top B1 (55, 34)'te (yeni kayip yok, B1 kontrolu)
+    # f=115..120: B1 hala tutuyor ama A2 yaklasirsa bu ilk turnover'dan > 5s sonra oldugu icin counterpress sayilmaz
+    for f in range(125):
+        rows.append(_make_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps, True))
+        rows.append(_make_row(f, "A1", "player", "Team A", 20.0, 34.0 if f > 10 else 34.0, fps, True))
+        # A2: f=39..44'te B1'e (55, 32) yanasip pres yapar, f>=55'te uzaklasir, f=115..120'de gec pres
+        if 39 <= f <= 44:
+            a2_x, a2_y = 55.0, 32.0
+        elif 115 <= f <= 120:
+            a2_x, a2_y = 55.0, 32.0
+        elif f >= 55:
+            a2_x, a2_y = 40.0, 34.0
+        elif f <= 38:
+            a2_x, a2_y = 45.0, 34.0
+        else:
+            a2_x, a2_y = 55.0, 32.0
+        rows.append(_make_row(f, "A2", "player", "Team A", a2_x, a2_y, fps, True))
+        b1_x = 85.0 if f < 22 else 55.0
+        rows.append(_make_row(f, "B1", "player", "Team B", b1_x, 34.0, fps, True))
+
+        if f <= 5:
+            bx, by = 20.0, 34.0
+        elif f < 16:
+            frac = (f - 5) / 11.0
+            bx, by = 20.0 + frac * 25.0, 34.0
+        elif f <= 21:
+            bx, by = 45.0, 34.0
+        elif f < 33:
+            frac = (f - 21) / 12.0
+            bx, by = 45.0 + frac * 10.0, 34.0
+        elif f <= 44:
+            bx, by = 55.0, 34.0
+        elif f <= 52:
+            bx, by = 55.0, 32.0
+        elif f <= 58:
+            frac = (f - 52) / 6.0
+            bx, by = 55.0, 32.0 + frac * 2.0
+        else:
+            bx, by = 55.0, 34.0
+        rows.append(_make_row(f, "ball", "ball", "Team A", bx, by, fps, True))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    pr = analyzer.compute_pressing(tl, ps)
+    shape = analyzer.compute_team_shape(timeline_df=tl)
+
+    assert pr["status"] == "ok"
+    assert pr["team_stats"]["Team A"]["counterpress_count"] == 1
+    assert pr["team_stats"]["Team A"]["counterpress_successful"] == 1
+    assert pr["team_stats"]["Team A"]["counterpress_success_pct"] == 100.0
+    cp_events_a = [e for e in pr["events"] if e["is_counterpress"] and e["team"] == "Team A"]
+    non_cp_late = [e for e in pr["events"] if e["team"] == "Team A" and e["frame_idx"] >= 110]
+    assert len(cp_events_a) == 1
+    assert len(non_cp_late) == 1
+    assert not non_cp_late[0]["is_counterpress"]
+    # Team A'nin kendi ilk %60 bolgesinde 1 isabetli pasi (20 -> 45) ve 1 top kaybi (45 -> 55) var
+    b_stats = pr["team_stats"]["Team B"]
+    assert b_stats["opp_passes_in_zone"] >= 1
+    assert b_stats["def_actions_in_zone"] >= 1
+    assert b_stats["ppda_proxy"] is not None
+
+    ta_shape = shape["teams"]["Team A"]
+    assert ta_shape["compactness_area_m2"] == pytest.approx(round(ta_shape["depth"] * ta_shape["width"], 2))
+    assert ta_shape["out_of_possession_defensive_line_m"] is not None
+
+
+def test_p4_2_pressing_not_calibrated_returns_status_only():
+    df = _build_two_half_tracking_df(fps=25.0, calibrated=False)
+    analyzer = MatchAnalyzer(df, fps=25.0)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    pr = analyzer.compute_pressing(tl, ps)
+
+    assert pr["status"] == "not_calibrated"
+    assert "events" not in pr
+    assert "team_stats" not in pr
+

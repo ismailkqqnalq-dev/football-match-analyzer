@@ -970,7 +970,376 @@ class MatchAnalyzer:
         }
 
     # ----------------------------------------------------------------
-    def compute_team_shape(self) -> Dict[str, Any]:
+    def compute_pressing(
+        self,
+        timeline_df: Optional[pd.DataFrame],
+        pass_stats: Optional[Dict[str, Any]] = None,
+        halves: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Takip verisi, sahiplik periyotları ve pas olaylarından pres, karşı pres,
+        oyuncu pres sayıları ve PPDA (yaklaşık) metriklerini hesaplar.
+        Kalibrasyon yoksa sayı üretmez ve status='not_calibrated' döndürür.
+        """
+        ppda_note = (
+            "Gerçek PPDA'da faul ve topa müdahale (tackle) de sayılır; bu yalnızca takip "
+            "verisine dayandığı için ppda_proxy paydasında yalnızca pres sonucu kazanılan "
+            "toplar ve rakibin kendi ilk %60 bölgesindeki top kayıpları kullanılır."
+        )
+        if not self.is_calibrated:
+            return {
+                "status": "not_calibrated",
+                "note": "Saha kalibrasyonu olmadığı için pres metrikleri üretilmedi.",
+                "ppda_note": ppda_note,
+            }
+
+        press_radius_m = float(getattr(config, "PRESS_RADIUS_M", 3.0))
+        press_outcome_sec = float(getattr(config, "PRESS_OUTCOME_SEC", 3.0))
+        counterpress_sec = float(getattr(config, "COUNTERPRESS_SEC", 5.0))
+        ppda_zone_ratio = float(getattr(config, "PPDA_DEFENSIVE_ZONE_RATIO", 0.60))
+        zone_limit_m = float(config.PITCH_LENGTH_M) * ppda_zone_ratio
+
+        thresholds = {
+            "press_radius_m": press_radius_m,
+            "press_outcome_sec": press_outcome_sec,
+            "counterpress_sec": counterpress_sec,
+            "ppda_defensive_zone_ratio": ppda_zone_ratio,
+        }
+
+        def _empty_team_dict() -> Dict[str, Any]:
+            return {
+                "pressures": 0,
+                "pressures_won": 0,
+                "press_success_pct": 0.0,
+                "counterpress_count": 0,
+                "counterpress_successful": 0,
+                "counterpress_success_pct": 0.0,
+                "ppda_proxy": None,
+                "opp_passes_in_zone": 0,
+                "def_actions_in_zone": 0,
+            }
+
+        empty_ok = {
+            "status": "ok",
+            "ppda_note": ppda_note,
+            "thresholds": thresholds,
+            "events": [],
+            "team_stats": {
+                "Team A": _empty_team_dict(),
+                "Team B": _empty_team_dict(),
+            },
+            "player_pressures": [],
+        }
+
+        if timeline_df is None or timeline_df.empty or self.df.empty:
+            return empty_ok
+        if pass_stats is None:
+            pass_stats = self.detect_passes(timeline_df, halves=halves)
+
+        resolved_halves = halves
+        if resolved_halves is None:
+            _, _, resolved_halves = self._get_resolved_teams_and_halves(use_calibrated=True)
+
+        spells = self._extract_spells(timeline_df)
+        resolved_team_codes_all, resolved_team_list, _ = self._get_resolved_teams_and_halves(
+            use_calibrated=True
+        )
+        ta_code = resolved_team_list.index("Team A") if "Team A" in resolved_team_list else -2
+        tb_code = resolved_team_list.index("Team B") if "Team B" in resolved_team_list else -2
+
+        cls_s = self.df["class_name"]
+        human_names = _get_human_class_names()
+        ab_mask = np.zeros(len(self.df), dtype=bool)
+        if ta_code >= 0:
+            ab_mask |= resolved_team_codes_all == ta_code
+        if tb_code >= 0:
+            ab_mask |= resolved_team_codes_all == tb_code
+
+        p_mask = (
+            cls_s.isin(human_names).fillna(False).to_numpy(dtype=bool)
+            & ~((cls_s == "referee").fillna(False).to_numpy(dtype=bool))
+            & ab_mask
+            & self.df["pitch_x"].notna().to_numpy(dtype=bool)
+            & self.df["pitch_y"].notna().to_numpy(dtype=bool)
+            & self.df["frame_idx"].notna().to_numpy(dtype=bool)
+        )
+        if "is_predicted" in self.df.columns:
+            p_mask &= ~_bool_mask(self.df["is_predicted"], na_value=False)
+        if "on_pitch" in self.df.columns:
+            p_mask &= _bool_mask(self.df["on_pitch"], na_value=True)
+
+        p_idx = np.flatnonzero(p_mask)
+        if len(p_idx) == 0:
+            return empty_ok
+
+        p_fids = self.df["frame_idx"].iloc[p_idx].to_numpy(dtype=np.int64)
+        p_xs = self.df["pitch_x"].iloc[p_idx].to_numpy(dtype=np.float64)
+        p_ys = self.df["pitch_y"].iloc[p_idx].to_numpy(dtype=np.float64)
+        p_tids_raw = (
+            self.df["track_id"].iloc[p_idx].astype(str).to_numpy(dtype=object)
+            if "track_id" in self.df.columns
+            else np.array([""] * len(p_idx), dtype=object)
+        )
+        p_team_codes = resolved_team_codes_all[p_idx]
+
+        if len(p_fids) > 1 and np.any(p_fids[1:] < p_fids[:-1]):
+            p_ord = np.argsort(p_fids, kind="mergesort")
+            p_fids = p_fids[p_ord]
+            p_xs = p_xs[p_ord]
+            p_ys = p_ys[p_ord]
+            p_tids_raw = p_tids_raw[p_ord]
+            p_team_codes = p_team_codes[p_ord]
+
+        # Zaman serisini hizli arama icin kare sirasiyla tut
+        tl_fids = timeline_df["frame_idx"].to_numpy(dtype=np.int64)
+        tl_bx = timeline_df["ball_x"].to_numpy(dtype=np.float64)
+        tl_by = timeline_df["ball_y"].to_numpy(dtype=np.float64)
+        tl_teams = (
+            timeline_df["smoothed_team"].astype(object).to_numpy()
+            if "smoothed_team" in timeline_df.columns
+            else np.array([None] * len(timeline_df), dtype=object)
+        )
+        if len(tl_fids) > 1 and np.any(tl_fids[1:] < tl_fids[:-1]):
+            tl_ord = np.argsort(tl_fids, kind="mergesort")
+            tl_fids = tl_fids[tl_ord]
+            tl_bx = tl_bx[tl_ord]
+            tl_by = tl_by[tl_ord]
+            tl_teams = tl_teams[tl_ord]
+
+        max_tl_frame = int(tl_fids[-1]) if len(tl_fids) > 0 else 0
+        outcome_frames = max(1, int(round(press_outcome_sec * self.fps)))
+        counterpress_frames = max(1, int(round(counterpress_sec * self.fps)))
+
+        pass_events = pass_stats.get("events") or []
+        completed_passes_by_team: Dict[str, List[int]] = {"Team A": [], "Team B": []}
+        for ev in pass_events:
+            if ev.get("event_type") == "completed_pass" and ev.get("from_team") in ("Team A", "Team B"):
+                completed_passes_by_team[ev["from_team"]].append(int(ev["start_frame"]))
+
+        press_events: List[Dict[str, Any]] = []
+        for sp in spells:
+            poss_team = sp.get("team")
+            if poss_team not in ("Team A", "Team B"):
+                continue
+            opp_team = "Team B" if poss_team == "Team A" else "Team A"
+            opp_code = tb_code if opp_team == "Team B" else ta_code
+            if opp_code < 0:
+                continue
+
+            sf = int(sp["start_frame"])
+            ef = int(sp["end_frame"])
+            carrier_tid = str(sp["track_id"])
+
+            p_s = int(np.searchsorted(p_fids, sf, side="left"))
+            p_e = int(np.searchsorted(p_fids, ef, side="right"))
+            if p_e <= p_s:
+                continue
+
+            sub_f = p_fids[p_s:p_e]
+            sub_x = p_xs[p_s:p_e]
+            sub_y = p_ys[p_s:p_e]
+            sub_tid = p_tids_raw[p_s:p_e]
+            sub_tc = p_team_codes[p_s:p_e]
+
+            # Bir periyotta ayni rakip oyuncu yalnizca bir kez sayilir
+            active_presses: Dict[str, Dict[str, Any]] = {}
+            f_breaks = np.flatnonzero(sub_f[1:] != sub_f[:-1]) + 1
+            f_starts = np.r_[0, f_breaks]
+            f_ends = np.r_[f_breaks, len(sub_f)]
+
+            for fs_i, fe_i in zip(f_starts, f_ends):
+                f_val = int(sub_f[fs_i])
+                opp_rows = np.flatnonzero(sub_tc[fs_i:fe_i] == opp_code) + fs_i
+                if len(opp_rows) == 0:
+                    continue
+
+                # Top sahibinin konumunu bul (yoksa o karedeki top konumuna dus)
+                cx = cy = None
+                car_rows = np.flatnonzero(sub_tid[fs_i:fe_i] == carrier_tid) + fs_i
+                if len(car_rows) > 0:
+                    cx = float(sub_x[car_rows[0]])
+                    cy = float(sub_y[car_rows[0]])
+                else:
+                    ti = int(np.searchsorted(tl_fids, f_val, side="left"))
+                    if ti < len(tl_fids) and int(tl_fids[ti]) == f_val:
+                        cx = float(tl_bx[ti])
+                        cy = float(tl_by[ti])
+                if cx is None or cy is None or not (math.isfinite(cx) and math.isfinite(cy)):
+                    continue
+
+                dx = sub_x[opp_rows] - cx
+                dy = sub_y[opp_rows] - cy
+                dists = np.hypot(dx, dy)
+                near = opp_rows[dists <= press_radius_m]
+                for idx_r in near:
+                    op_tid = str(sub_tid[idx_r])
+                    if not op_tid or op_tid in ("None", "nan", ""):
+                        continue
+                    rec = active_presses.get(op_tid)
+                    if rec is None:
+                        active_presses[op_tid] = {
+                            "track_id": op_tid,
+                            "team": opp_team,
+                            "frame_idx": f_val,
+                            "last_frame": f_val,
+                            "x": round(float(sub_x[idx_r]), 2),
+                            "y": round(float(sub_y[idx_r]), 2),
+                            "carrier_track_id": carrier_tid,
+                            "poss_team": poss_team,
+                        }
+                    else:
+                        if f_val > rec["last_frame"]:
+                            rec["last_frame"] = f_val
+
+            for rec in active_presses.values():
+                f0 = int(rec["frame_idx"])
+                f1 = int(rec["last_frame"])
+                dur_sec = round(float(f1 - f0 + 1) / self.fps, 2)
+                win_end = f0 + outcome_frames
+
+                tl_lo = int(np.searchsorted(tl_fids, f0, side="right"))
+                tl_hi = int(np.searchsorted(tl_fids, win_end, side="right"))
+                win_teams = tl_teams[tl_lo:tl_hi]
+
+                if np.any(win_teams == opp_team):
+                    outcome = "won"
+                elif any(f0 <= pf <= win_end for pf in completed_passes_by_team[poss_team]):
+                    outcome = "lost"
+                elif max_tl_frame >= win_end and len(win_teams) > 0 and win_teams[-1] == poss_team:
+                    outcome = "lost"
+                else:
+                    outcome = "none"
+
+                adir = self._resolve_attack_dir_for_frame(resolved_halves, opp_team, f0)
+                press_events.append({
+                    "track_id": rec["track_id"],
+                    "player_name": None,
+                    "team": opp_team,
+                    "against_team": poss_team,
+                    "carrier_track_id": rec["carrier_track_id"],
+                    "frame_idx": f0,
+                    "time_sec": round(float(f0) / self.fps, 3),
+                    "x": rec["x"],
+                    "y": rec["y"],
+                    "duration_sec": dur_sec,
+                    "outcome": outcome,
+                    "attack_dir": adir,
+                    "is_counterpress": False,
+                })
+
+        press_events.sort(key=lambda e: (e["frame_idx"], e["team"], e["track_id"]))
+
+        # Karsi pres (counterpress): top kaybi sonrasinda COUNTERPRESS_SEC icinde yapilan presler
+        cp_counts = {"Team A": 0, "Team B": 0}
+        cp_success = {"Team A": 0, "Team B": 0}
+        for ev in pass_events:
+            if ev.get("event_type") != "turnover":
+                continue
+            losing_team = ev.get("from_team")
+            if losing_team not in ("Team A", "Team B"):
+                continue
+            loss_frame = int(ev["end_frame"])
+            cp_end = loss_frame + counterpress_frames
+            matched = [
+                p for p in press_events
+                if p["team"] == losing_team and loss_frame <= p["frame_idx"] <= cp_end
+            ]
+            if not matched:
+                continue
+            cp_counts[losing_team] += 1
+            for p in matched:
+                p["is_counterpress"] = True
+
+            tl_lo = int(np.searchsorted(tl_fids, loss_frame, side="right"))
+            tl_hi = int(np.searchsorted(tl_fids, cp_end, side="right"))
+            recovered = any(p["outcome"] == "won" for p in matched) or bool(
+                np.any(tl_teams[tl_lo:tl_hi] == losing_team)
+            )
+            if recovered:
+                cp_success[losing_team] += 1
+
+        # Takim bazinda pres, karsi pres ve PPDA proxy ozetleri
+        team_stats: Dict[str, Dict[str, Any]] = {}
+        for our_team in ("Team A", "Team B"):
+            opp_team = "Team B" if our_team == "Team A" else "Team A"
+            t_press = [p for p in press_events if p["team"] == our_team]
+            n_press = len(t_press)
+            n_won = sum(1 for p in t_press if p["outcome"] == "won")
+            press_pct = round((n_won / n_press) * 100.0, 2) if n_press > 0 else 0.0
+
+            cp_c = cp_counts[our_team]
+            cp_s = cp_success[our_team]
+            cp_pct = round((cp_s / cp_c) * 100.0, 2) if cp_c > 0 else 0.0
+
+            # PPDA proxy bolgesi: rakibin kendi sahasinin ilk %60'i (opp hucum yonune normalize x <= 63 m)
+            opp_passes_in_zone = 0
+            opp_turnovers_in_zone = 0
+            for ev in pass_events:
+                if ev.get("from_team") != opp_team:
+                    continue
+                nx, _ = normalize_to_attack_right(ev.get("start_x"), ev.get("start_y"), ev.get("attack_dir"))
+                if nx is None or nx > zone_limit_m:
+                    continue
+                if ev.get("event_type") == "completed_pass":
+                    opp_passes_in_zone += 1
+                elif ev.get("event_type") == "turnover":
+                    opp_turnovers_in_zone += 1
+
+            won_press_in_zone = 0
+            for p in t_press:
+                if p["outcome"] != "won":
+                    continue
+                opp_dir = self._resolve_attack_dir_for_frame(resolved_halves, opp_team, int(p["frame_idx"]))
+                nx, _ = normalize_to_attack_right(p["x"], p["y"], opp_dir)
+                if nx is not None and nx <= zone_limit_m:
+                    won_press_in_zone += 1
+
+            def_actions = won_press_in_zone + opp_turnovers_in_zone
+            ppda_proxy = round(float(opp_passes_in_zone) / float(def_actions), 2) if def_actions > 0 else None
+
+            team_stats[our_team] = {
+                "pressures": n_press,
+                "pressures_won": n_won,
+                "press_success_pct": press_pct,
+                "counterpress_count": cp_c,
+                "counterpress_successful": cp_s,
+                "counterpress_success_pct": cp_pct,
+                "ppda_proxy": ppda_proxy,
+                "opp_passes_in_zone": opp_passes_in_zone,
+                "def_actions_in_zone": def_actions,
+            }
+
+        # Oyuncu bazinda pres sayilari
+        player_map: Dict[Tuple[str, str], Dict[str, int]] = defaultdict(lambda: {"pressures": 0, "won": 0})
+        for p in press_events:
+            key = (p["track_id"], p["team"])
+            player_map[key]["pressures"] += 1
+            if p["outcome"] == "won":
+                player_map[key]["won"] += 1
+
+        player_pressures = [
+            {
+                "track_id": tid,
+                "player_name": None,
+                "team": tm,
+                "pressures": cnts["pressures"],
+                "pressures_won": cnts["won"],
+            }
+            for (tid, tm), cnts in player_map.items()
+        ]
+        player_pressures.sort(key=lambda r: (r["pressures"], r["pressures_won"]), reverse=True)
+
+        return {
+            "status": "ok",
+            "ppda_note": ppda_note,
+            "thresholds": thresholds,
+            "events": press_events,
+            "team_stats": team_stats,
+            "player_pressures": player_pressures,
+        }
+
+    # ----------------------------------------------------------------
+    def compute_team_shape(self, timeline_df: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
         """
         Team A ve Team B için ortalama pozisyon (centroid), saha genişliği/derinliği
         ve hücum yönüne göre normalize edilmiş savunma/hücum hatlarını hesaplar.
@@ -1038,6 +1407,41 @@ class MatchAnalyzer:
             tid_codes_all = np.full(len(p_idx), -1, dtype=np.int32)
             tid_strs = []
 
+        is_gk_sub = (cls_s.iloc[p_idx] == "goalkeeper").fillna(False).to_numpy(dtype=bool)
+
+        opp_poss_frames_by_team: Dict[str, np.ndarray] = {}
+        if use_pitch and timeline_df is not None and not timeline_df.empty and "smoothed_team" in timeline_df.columns:
+            tl_f = timeline_df["frame_idx"].to_numpy(dtype=np.int64)
+            tl_tm = timeline_df["smoothed_team"].astype(object).to_numpy()
+            opp_poss_frames_by_team["Team A"] = np.unique(tl_f[tl_tm == "Team B"])
+            opp_poss_frames_by_team["Team B"] = np.unique(tl_f[tl_tm == "Team A"])
+
+        def _compute_oop_def_line(t_mask: np.ndarray, tname: str, adir: int) -> Optional[float]:
+            opp_frames = opp_poss_frames_by_team.get(tname)
+            if opp_frames is None or len(opp_frames) == 0:
+                return None
+            # Yalnızca saha oyuncuları varsa kaleciyi dışla; yoksa mevcut tüm oyuncuları kullan
+            outfield_m = t_mask & (~is_gk_sub)
+            sel_m = outfield_m if outfield_m.any() else t_mask
+            in_oop = np.isin(fids_all, opp_frames) & sel_m
+            if not in_oop.any():
+                return None
+            oop_f = fids_all[in_oop]
+            oop_x = xs_all[in_oop]
+            if adir < 0:
+                oop_x = float(config.PITCH_LENGTH_M) - oop_x
+            if len(oop_f) > 1 and np.any(oop_f[1:] < oop_f[:-1]):
+                ord_o = np.argsort(oop_f, kind="mergesort")
+                oop_f = oop_f[ord_o]
+                oop_x = oop_x[ord_o]
+            f_br = np.flatnonzero(oop_f[1:] != oop_f[:-1]) + 1
+            starts = np.r_[0, f_br]
+            ends = np.r_[f_br, len(oop_f)]
+            per_frame_lines = [float(np.percentile(oop_x[s:e], 15)) for s, e in zip(starts, ends)]
+            if not per_frame_lines:
+                return None
+            return round(float(np.median(per_frame_lines)), 2)
+
         def _shape_for_subset(sub_mask: np.ndarray, attack_dirs: Dict[str, int]) -> Dict[str, Any]:
             teams_out: Dict[str, Any] = {}
             for tname, tcode in (("Team A", ta_code), ("Team B", tb_code)):
@@ -1080,6 +1484,8 @@ class MatchAnalyzer:
                 adir = int(attack_dirs.get(tname, 1 if tname == "Team A" else -1))
                 def_line = float(xs.min()) if adir >= 0 else float(xs.max())
                 att_line = float(xs.max()) if adir >= 0 else float(xs.min())
+                depth_val = round(float(xs.max() - xs.min()), 2)
+                width_val = round(float(ys.max() - ys.min()), 2)
 
                 teams_out[tname] = {
                     "coverage": _team_coverage(fids_all[sub_mask], fids_all[t_mask]),
@@ -1089,8 +1495,10 @@ class MatchAnalyzer:
                     "centroid_y": round(float(ys_t.mean()), 2),
                     "defensive_line_x": round(def_line, 2),
                     "attacking_line_x": round(att_line, 2),
-                    "depth": round(float(xs.max() - xs.min()), 2),
-                    "width": round(float(ys.max() - ys.min()), 2),
+                    "out_of_possession_defensive_line_m": _compute_oop_def_line(t_mask, tname, adir),
+                    "depth": depth_val,
+                    "width": width_val,
+                    "compactness_area_m2": round(depth_val * width_val, 2),
                     "std_x": round(float(xs_t.std(ddof=0)), 2),
                     "std_y": round(float(ys_t.std(ddof=0)), 2),
                     "player_positions": player_positions,
@@ -1143,8 +1551,10 @@ class MatchAnalyzer:
                     full_teams[tname]["centroid_y"] = first_h["centroid_y"]
                     full_teams[tname]["defensive_line_x"] = first_h["defensive_line_x"]
                     full_teams[tname]["attacking_line_x"] = first_h["attacking_line_x"]
+                    full_teams[tname]["out_of_possession_defensive_line_m"] = first_h["out_of_possession_defensive_line_m"]
                     full_teams[tname]["depth"] = first_h["depth"]
                     full_teams[tname]["width"] = first_h["width"]
+                    full_teams[tname]["compactness_area_m2"] = first_h["compactness_area_m2"]
                     full_teams[tname]["attack_direction"] = first_h["attack_direction"]
             result["teams"] = full_teams
             result["attack_directions"] = by_half[0]["attack_directions"]
@@ -1412,7 +1822,8 @@ class MatchAnalyzer:
 
         timeline_df, possession_stats = self.compute_possession()
         pass_stats = self.detect_passes(timeline_df)
-        team_shape = self.compute_team_shape()
+        team_shape = self.compute_team_shape(timeline_df=timeline_df)
+        pressing_stats = self.compute_pressing(timeline_df, pass_stats=pass_stats)
 
         if not self.is_calibrated and not self.allow_pixel_fallback:
             heatmaps: Dict[str, Any] = {"status": "requires_calibration"}
@@ -1436,6 +1847,7 @@ class MatchAnalyzer:
             "has_pitch_ball": self.has_pitch_ball,
             "possession": possession_stats,
             "passes": pass_stats,
+            "pressing": pressing_stats,
             "team_shape": team_shape,
             "heatmaps": heatmaps,
             "calibration_notice": cal_notice,
