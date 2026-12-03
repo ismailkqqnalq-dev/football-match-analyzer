@@ -357,6 +357,47 @@
     color: #fde047;
     vertical-align: middle;
   }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .field label {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .field input, .field select {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 0.85rem;
+  }
+  .btn-primary {
+    background: #2563eb;
+    color: #ffffff;
+    border: 1px solid #3b82f6;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-secondary {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
@@ -373,6 +414,7 @@
     <button class="tab-btn active" data-tab="passes">Pas Haritası</button>
     <button class="tab-btn" data-tab="pressing">Pres Haritası</button>
     <button class="tab-btn" data-tab="summary">Maç Özeti</button>
+    <button class="tab-btn" data-tab="manual">Olay Ekle</button>
   </nav>
 
   <!-- TAB 1: PAS HARİTASI -->
@@ -560,6 +602,70 @@
       <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
         <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
         <div id="manual-summary-rows"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: ELLE OLAY EKLE (P4-4) -->
+  <section id="tab-manual" class="tab-panel">
+    <div class="card summary-card">
+      <h3>Elle Olay Girişi <span class="manual-tag">manual_events.csv</span></h3>
+      <p style="font-size:0.83rem; color:var(--muted); margin-top:0;">
+        Gol, şut, kart, faul, korner ve ofsayt gibi olayları ekleyin; özet anında güncellenir.
+        Kalıcı kaydetmek için <code>manual_events.csv</code> dosyasını indirip çıktı klasörüne koyun ve
+        <code>python utils/build_report.py --run-dir &lt;klasör&gt;</code> çalıştırın.
+      </p>
+      <form id="manual-event-form">
+        <div class="form-grid">
+          <div class="field">
+            <label for="me-time">Zaman (sn)</label>
+            <input id="me-time" type="number" step="0.1" min="0" required placeholder="Örn. 145.5">
+          </div>
+          <div class="field">
+            <label for="me-type">Olay Türü</label>
+            <select id="me-type">
+              <option value="goal">Gol (goal)</option>
+              <option value="shot">Şut (shot)</option>
+              <option value="shot_on_target">İsabetli Şut (shot_on_target)</option>
+              <option value="yellow_card">Sarı Kart (yellow_card)</option>
+              <option value="red_card">Kırmızı Kart (red_card)</option>
+              <option value="foul">Faul (foul)</option>
+              <option value="corner">Korner (corner)</option>
+              <option value="offside">Ofsayt (offside)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="me-team">Takım</label>
+            <select id="me-team">
+              <option value="Team A">Takım A</option>
+              <option value="Team B">Takım B</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="me-track">İz No (isteğe bağlı)</label>
+            <input id="me-track" type="text" placeholder="Örn. 14">
+          </div>
+          <div class="field">
+            <label for="me-player">Oyuncu Adı (isteğe bağlı)</label>
+            <input id="me-player" type="text" placeholder="Örn. Kerem">
+          </div>
+          <div class="field">
+            <label for="me-note">Not</label>
+            <input id="me-note" type="text" placeholder="Örn. Ceza yayı üstü">
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button class="btn-primary" type="submit">Olay Ekle</button>
+          <button class="btn-secondary" type="button" id="btn-download-manual-csv">manual_events.csv İndir</button>
+        </div>
+      </form>
+
+      <h3 style="margin-top:16px;">Kayıtlı Elle Olaylar</h3>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Süre</th><th>Tür</th><th>Takım</th><th>Oyuncu / İz</th><th>Not</th><th></th></tr></thead>
+          <tbody id="manual-events-tbody"></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -1135,21 +1241,32 @@
     noteEl.textContent = "PPDA (yaklaşık) notu: " + pressingData.ppda_note;
   }
 
-  // Elle girilen olay ozet satirlari (P4-4 baglantisi)
-  const manualSummary = (DATA.manual_events && DATA.manual_events.summary) || {};
+  // Elle girilen olaylar (P4-4): ozet + form + CSV indirme
   const mLabels = [
     ["goal", "Gol"], ["shot", "Şut"], ["shot_on_target", "İsabetli Şut"],
     ["yellow_card", "Sarı Kart"], ["red_card", "Kırmızı Kart"],
     ["foul", "Faul"], ["corner", "Korner"], ["offside", "Ofsayt"],
   ];
-  const activeManual = mLabels.filter(function (pair) { return Boolean(manualSummary[pair[0]]); });
-  if (activeManual.length > 0) {
-    document.getElementById("manual-events-summary-block").style.display = "block";
+  const mLabelMap = {};
+  mLabels.forEach(function (pair) { mLabelMap[pair[0]] = pair[1]; });
+  const manualEventsList = ((DATA.manual_events && DATA.manual_events.events) || []).slice();
+
+  function renderManualEvents() {
+    const sumMap = {};
+    manualEventsList.forEach(function (ev) {
+      if (!sumMap[ev.event_type]) sumMap[ev.event_type] = { "Team A": 0, "Team B": 0 };
+      if (ev.team === "Team A" || ev.team === "Team B") sumMap[ev.event_type][ev.team]++;
+    });
+
     const mBox = document.getElementById("manual-summary-rows");
+    const mBlock = document.getElementById("manual-events-summary-block");
+    while (mBox.firstChild) mBox.removeChild(mBox.firstChild);
+    const activeManual = mLabels.filter(function (pair) { return Boolean(sumMap[pair[0]]); });
+    mBlock.style.display = activeManual.length > 0 ? "block" : "none";
     activeManual.forEach(function (pair) {
       const k = pair[0], lbl = pair[1];
-      const sa = (manualSummary[k] && manualSummary[k]["Team A"]) || 0;
-      const sb = (manualSummary[k] && manualSummary[k]["Team B"]) || 0;
+      const sa = sumMap[k]["Team A"] || 0;
+      const sb = sumMap[k]["Team B"] || 0;
       const tot = sa + sb;
       const pA = tot > 0 ? ((sa / tot) * 100).toFixed(1) : "0";
       const pB = tot > 0 ? ((sb / tot) * 100).toFixed(1) : "0";
@@ -1162,7 +1279,77 @@
         '%;"></div></div><div class="bar-track right"><div class="bar-fill-b" style="width:' + pB + '%;"></div></div></div>';
       mBox.appendChild(r);
     });
+
+    const tbody = document.getElementById("manual-events-tbody");
+    while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+    manualEventsList.forEach(function (ev, idx) {
+      const tr = document.createElement("tr");
+      const who = ev.player_name ? (ev.player_name + (ev.track_id ? " (#" + ev.track_id + ")" : "")) : (ev.track_id ? "İz #" + ev.track_id : "-");
+      tr.innerHTML =
+        "<td>" + fmtTime(ev.time_sec) + " (" + ev.time_sec + "s)</td>" +
+        "<td>" + (mLabelMap[ev.event_type] || ev.event_type) + "</td>" +
+        "<td>" + (TEAM_NAMES[ev.team] || ev.team) + "</td>" +
+        "<td>" + who + "</td>" +
+        "<td>" + (ev.note || "-") + "</td>" +
+        '<td><button type="button" class="pill-btn danger" data-del-idx="' + idx + '">Sil</button></td>';
+      tbody.appendChild(tr);
+    });
   }
+
+  document.getElementById("manual-event-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    const tVal = parseFloat(document.getElementById("me-time").value);
+    if (!Number.isFinite(tVal) || tVal < 0) return;
+    manualEventsList.push({
+      time_sec: Math.round(tVal * 100) / 100,
+      event_type: document.getElementById("me-type").value,
+      team: document.getElementById("me-team").value,
+      track_id: document.getElementById("me-track").value.trim(),
+      player_name: document.getElementById("me-player").value.trim(),
+      note: document.getElementById("me-note").value.trim(),
+    });
+    manualEventsList.sort(function (a, b) { return a.time_sec - b.time_sec; });
+    this.reset();
+    renderManualEvents();
+  });
+
+  document.getElementById("manual-events-tbody").addEventListener("click", function (e) {
+    const idxAttr = e.target && e.target.getAttribute("data-del-idx");
+    if (idxAttr === null || idxAttr === undefined) return;
+    manualEventsList.splice(Number(idxAttr), 1);
+    renderManualEvents();
+  });
+
+  function csvCell(v) {
+    const s = String(v === null || v === undefined ? "" : v);
+    if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  document.getElementById("btn-download-manual-csv").addEventListener("click", function () {
+    const lines = ["time_sec,event_type,team,track_id,player_name,note"];
+    manualEventsList.forEach(function (ev) {
+      lines.push([
+        csvCell(ev.time_sec),
+        csvCell(ev.event_type),
+        csvCell(ev.team),
+        csvCell(ev.track_id),
+        csvCell(ev.player_name),
+        csvCell(ev.note),
+      ].join(","));
+    });
+    const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = "manual_events.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  renderManualEvents();
 })();
 </script>
 </body>
