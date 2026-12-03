@@ -487,6 +487,8 @@ PITCH_CAL_FIXED_HEALTH_SEC = 10.0           # sabit kamerada sağlık kontrolü 
 # A2-2: Kare bazında homografi kaydı
 EXPORT_HOMOGRAPHY_LOG_FILENAME = "homography_log.csv"
 EXPORT_CALIBRATION_SUMMARY_FILENAME = "calibration_summary.json"
+EXPORT_MATCH_REPORT_FILENAME = "match_report.html"
+EXPORT_MANUAL_EVENTS_FILENAME = "manual_events.csv"
 
 # Roboflow football-field-detection 32-keypoint köşe sırası (0..31),
 # 105.0m x 68.0m IFAB standart saha koordinatlarına hizalı.

@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Futbol Maç Analiz Raporu</title>
+<style>
+  :root {
+    --bg: #0b1220;
+    --panel: #121c2f;
+    --panel-2: #18253d;
+    --border: #273755;
+    --text: #e6edf7;
+    --muted: #93a4be;
+    --team-a: #38bdf8;
+    --team-b: #fb7185;
+    --pass-ok: #22c55e;
+    --pass-fail: #f97316;
+    --accent: #eab308;
+    --pitch-dark: #164e2b;
+    --pitch-light: #1a5c33;
+    --line: rgba(255, 255, 255, 0.72);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    line-height: 1.45;
+    overflow-x: hidden;
+  }
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 14px;
+  }
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 12px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 1.15rem;
+    letter-spacing: 0.2px;
+  }
+  .brand .sub {
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .badge {
+    font-size: 0.78rem;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .badge-a { border-color: rgba(56, 189, 248, 0.45); color: var(--team-a); }
+  .badge-b { border-color: rgba(251, 113, 133, 0.45); color: var(--team-b); }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .tab-btn {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 14px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tab-btn:hover { color: var(--text); border-color: #3f5885; }
+  .tab-btn.active {
+    background: #1f3356;
+    color: #ffffff;
+    border-color: var(--team-a);
+  }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  .grid-2col {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(260px, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    .grid-2col { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .card h2, .card h3 {
+    margin: 0 0 10px 0;
+    font-size: 0.98rem;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .ctl-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 0.8rem;
+  }
+  .ctl-group label.grp-title {
+    color: var(--muted);
+    font-weight: 600;
+    margin-right: 2px;
+  }
+  .pill-btn {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+  .pill-btn:hover { color: var(--text); }
+  .pill-btn.active {
+    background: #27406b;
+    color: #fff;
+    border-color: #4b74b8;
+  }
+  .pill-btn.danger { color: #fca5a5; border-color: rgba(252, 165, 165, 0.3); }
+
+  .sliders-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 640px) {
+    .sliders-row { grid-template-columns: 1fr; }
+  }
+  .range-box {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+  }
+  .range-head {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .range-head strong { color: var(--text); }
+  .dual-range {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    align-items: center;
+  }
+  .dual-range input[type="range"] {
+    width: 100%;
+    accent-color: var(--team-a);
+    margin: 0;
+  }
+
+  .pitch-wrap {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    background: #0f3a20;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .pitch-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 109 / 72;
+    touch-action: none;
+    user-select: none;
+    cursor: crosshair;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: 8px;
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .stat-tile {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .stat-tile .lbl { font-size: 0.75rem; color: var(--muted); }
+  .stat-tile .val { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+
+  .inspector {
+    background: var(--panel-2);
+    border: 1px dashed #3e5b8c;
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 0.84rem;
+  }
+  .inspector .empty { color: var(--muted); font-style: italic; }
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .kv-row:last-child { border-bottom: none; }
+  .kv-row span:first-child { color: var(--muted); }
+
+  .summary-card {
+    max-width: 920px;
+    margin: 0 auto 12px auto;
+  }
+  .summary-header {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 10px;
+    font-weight: 700;
+  }
+  .summary-header .ta { text-align: left; color: var(--team-a); font-size: 1.05rem; }
+  .summary-header .mid { text-align: center; color: var(--muted); font-size: 0.82rem; }
+  .summary-header .tb { text-align: right; color: var(--team-b); font-size: 1.05rem; }
+
+  .cmp-row {
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .cmp-row:last-child { border-bottom: none; }
+  .cmp-top {
+    display: grid;
+    grid-template-columns: minmax(64px, 1fr) auto minmax(64px, 1fr);
+    align-items: center;
+    gap: 8px;
+    font-size: 0.88rem;
+    margin-bottom: 5px;
+  }
+  .cmp-top .va { text-align: left; font-weight: 700; }
+  .cmp-top .vname { text-align: center; color: var(--muted); font-size: 0.82rem; }
+  .cmp-top .vb { text-align: right; font-weight: 700; }
+  .cmp-bars {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    height: 7px;
+  }
+  .bar-track {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+  }
+  .bar-track.left { justify-content: flex-end; }
+  .bar-track.right { justify-content: flex-start; }
+  .bar-fill-a { background: var(--team-a); height: 100%; border-radius: 999px; }
+  .bar-fill-b { background: var(--team-b); height: 100%; border-radius: 999px; }
+  .na-txt { color: var(--muted); font-weight: 500; font-size: 0.8rem; }
+
+  .note-box {
+    background: rgba(234, 179, 8, 0.08);
+    border: 1px solid rgba(234, 179, 8, 0.35);
+    color: #fde68a;
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 0.81rem;
+    margin-top: 10px;
+  }
+  .warn-box {
+    background: rgba(249, 115, 22, 0.1);
+    border: 1px solid rgba(249, 115, 22, 0.45);
+    color: #fed7aa;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.85rem;
+    margin-bottom: 10px;
+  }
+
+  .tbl-wrap { width: 100%; overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.83rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  th { color: var(--muted); font-weight: 600; }
+  .manual-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    font-size: 0.68rem;
+    border-radius: 999px;
+    background: rgba(234, 179, 8, 0.16);
+    border: 1px solid rgba(234, 179, 8, 0.45);
+    color: #fde047;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Futbol Maç Analiz Raporu</h1>
+      <div class="sub" id="meta-subtitle">Çevrimdışı etkileşimli taktik görünüm</div>
+    </div>
+    <div class="badges" id="meta-badges"></div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="passes">Pas Haritası</button>
+    <button class="tab-btn" data-tab="pressing">Pres Haritası</button>
+    <button class="tab-btn" data-tab="summary">Maç Özeti</button>
+  </nav>
+
+  <!-- TAB 1: PAS HARİTASI -->
+  <section id="tab-passes" class="tab-panel active">
+    <div id="pass-cal-warn" class="warn-box" style="display:none;"></div>
+    <div class="grid-2col">
+      <div>
+        <div class="card">
+          <div class="toolbar">
+            <div class="ctl-group" data-filter="pass-team">
+              <label class="grp-title">Takım:</label>
+              <button class="pill-btn active" data-val="ALL">Tümü</button>
+              <button class="pill-btn" data-val="Team A">Takım A</button>
+              <button class="pill-btn" data-val="Team B">Takım B</button>
+            </div>
+            <div class="ctl-group" data-filter="pass-outcome">
+              <label class="grp-title">Sonuç:</label>
+              <button class="pill-btn active" data-val="ALL">Hepsi</button>
+              <button class="pill-btn" data-val="completed_pass">İsabetli</button>
+              <button class="pill-btn" data-val="turnover">Top Kaybı</button>
+            </div>
+            <div class="ctl-group" data-filter="pass-zone-mode">
+              <label class="grp-title">Bölge:</label>
+              <button class="pill-btn active" data-val="both">Çıkan + Giden</button>
+              <button class="pill-btn" data-val="from">Çıkan</button>
+              <button class="pill-btn" data-val="to">Giden</button>
+              <button class="pill-btn danger" id="btn-clear-zone" type="button">Temizle</button>
+            </div>
+            <div class="ctl-group">
+              <button class="pill-btn active" id="btn-norm-dir" type="button">Soldan Sağa Hücum: Açık</button>
+            </div>
+          </div>
+
+          <div class="sliders-row">
+            <div class="range-box">
+              <div class="range-head">
+                <span>Pas Uzunluğu (m)</span>
+                <strong id="len-range-lbl">0 – 120 m</strong>
+              </div>
+              <div class="dual-range">
+                <input id="len-min" type="range" min="0" max="120" step="1" value="0">
+                <input id="len-max" type="range" min="0" max="120" step="1" value="120">
+              </div>
+            </div>
+            <div class="range-box">
+              <div class="range-head">
+                <span>Zaman Aralığı (dk)</span>
+                <strong id="time-range-lbl">0.0 – 10.0 dk</strong>
+              </div>
+              <div class="dual-range">
+                <input id="time-min" type="range" min="0" max="10" step="0.5" value="0">
+                <input id="time-max" type="range" min="0" max="10" step="0.5" value="10">
+              </div>
+            </div>
+          </div>
+
+          <div class="pitch-wrap">
+            <svg id="pass-svg" class="pitch-svg" viewBox="-2 -2 109 72">
+              <defs>
+                <marker id="arr-ok-a" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#22c55e"></path>
+                </marker>
+                <marker id="arr-ok-b" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38bdf8"></path>
+                </marker>
+                <marker id="arr-fail" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#f97316"></path>
+                </marker>
+                <marker id="arr-sel" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fde047"></path>
+                </marker>
+              </defs>
+              <g id="pass-pitch-bg"></g>
+              <rect id="pass-zone-rect" x="0" y="0" width="0" height="0" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" stroke-width="0.45" stroke-dasharray="1.2 0.8" style="display:none;"></rect>
+              <g id="pass-events-layer"></g>
+            </svg>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="dot" style="background:#22c55e;"></i>İsabetli Pas (Takım A)</span>
+            <span class="legend-item"><i class="dot" style="background:#38bdf8;"></i>İsabetli Pas (Takım B)</span>
+            <span class="legend-item"><i class="dot" style="background:#f97316;"></i>Top Kaybı / İsabetsiz (X)</span>
+            <span class="legend-item">İpucu: Sahada sürükleyerek dikdörtgen bölge seçin</span>
+          </div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h3>Seçili Filtre Özeti</h3>
+          <div id="pass-zone-badge" style="font-size:0.78rem; color:var(--muted); margin-bottom:8px;">Bölge seçimi: Tüm saha</div>
+          <div class="stats-grid">
+            <div class="stat-tile"><div class="lbl">Toplam Olay</div><div class="val" id="st-total">0</div></div>
+            <div class="stat-tile"><div class="lbl">İsabet Oranı</div><div class="val" id="st-acc">%0</div></div>
+            <div class="stat-tile"><div class="lbl">İsabetli Pas</div><div class="val" id="st-ok" style="color:var(--pass-ok);">0</div></div>
+            <div class="stat-tile"><div class="lbl">Top Kaybı</div><div class="val" id="st-fail" style="color:var(--pass-fail);">0</div></div>
+            <div class="stat-tile" style="grid-column:span 2;"><div class="lbl">Ortalama Pas Uzunluğu</div><div class="val" id="st-avg-len">-</div></div>
+          </div>
+
+          <h3>Seçili Pas Detayı</h3>
+          <div class="inspector" id="pass-inspector">
+            <div class="empty">Detay görmek için saha üzerindeki bir pas okuna tıklayın.</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- TAB 2: PRES HARİTASI -->
+  <section id="tab-pressing" class="tab-panel">
+    <div id="press-cal-warn" class="warn-box" style="display:none;"></div>
+    <div class="grid-2col">
+      <div>
+        <div class="card">
+          <div class="toolbar">
+            <div class="ctl-group" data-filter="press-team">
+              <label class="grp-title">Takım:</label>
+              <button class="pill-btn active" data-val="ALL">Tümü</button>
+              <button class="pill-btn" data-val="Team A">Takım A</button>
+              <button class="pill-btn" data-val="Team B">Takım B</button>
+            </div>
+            <div class="ctl-group" data-filter="press-outcome">
+              <label class="grp-title">Filtre:</label>
+              <button class="pill-btn active" data-val="ALL">Tümü</button>
+              <button class="pill-btn" data-val="won">Kazanılan</button>
+              <button class="pill-btn" data-val="not_won">Kazanılamayan</button>
+              <button class="pill-btn" data-val="cp">Karşı Pres</button>
+            </div>
+            <div class="ctl-group">
+              <button class="pill-btn active" id="btn-press-grid" type="button">6×4 Yoğunluk Izgarası: Açık</button>
+              <button class="pill-btn active" id="btn-press-norm" type="button">Soldan Sağa Hücum: Açık</button>
+            </div>
+          </div>
+          <div class="pitch-wrap">
+            <svg id="press-svg" class="pitch-svg" viewBox="-2 -2 109 72">
+              <g id="press-pitch-bg"></g>
+              <g id="press-grid-layer"></g>
+              <g id="press-events-layer"></g>
+            </svg>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="dot" style="background:#22c55e;"></i>Kazanılan Pres (won)</span>
+            <span class="legend-item"><i class="dot" style="background:#ef4444;"></i>Kazanılamayan Pres (lost / none)</span>
+            <span class="legend-item"><i class="dot" style="border:2px solid #eab308; background:transparent;"></i>Karşı Pres (5 sn)</span>
+          </div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h3>Pres İstatistikleri</h3>
+          <div class="stats-grid">
+            <div class="stat-tile"><div class="lbl">Gösterilen Pres</div><div class="val" id="pr-total">0</div></div>
+            <div class="stat-tile"><div class="lbl">Kazanılan Pres</div><div class="val" id="pr-won" style="color:var(--pass-ok);">0</div></div>
+            <div class="stat-tile"><div class="lbl">Pres Başarısı</div><div class="val" id="pr-pct">%0</div></div>
+            <div class="stat-tile"><div class="lbl">Karşı Pres</div><div class="val" id="pr-cp" style="color:var(--accent);">0</div></div>
+          </div>
+
+          <h3>Seçili Pres Detayı</h3>
+          <div class="inspector" id="press-inspector">
+            <div class="empty">Detay için sahadaki bir pres noktasına tıklayın.</div>
+          </div>
+
+          <h3 style="margin-top:12px;">En Çok Pres Yapan İzler</h3>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Oyuncu / İz</th><th>Takım</th><th>Pres</th><th>Kazandı</th></tr></thead>
+              <tbody id="press-players-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- TAB 3: MAÇ ÖZETİ -->
+  <section id="tab-summary" class="tab-panel">
+    <div class="card summary-card">
+      <div class="summary-header">
+        <div class="ta" id="sum-name-a">Takım A</div>
+        <div class="mid">Maç İstatistikleri</div>
+        <div class="tb" id="sum-name-b">Takım B</div>
+      </div>
+      <div id="summary-rows"></div>
+      <div id="summary-ppda-note" class="note-box" style="display:none;"></div>
+      <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
+        <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
+        <div id="manual-summary-rows"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script id="match-report-data" type="application/json">__MATCH_REPORT_DATA_JSON__</script>
+<script>
+(function () {
+  "use strict";
+  const rawEl = document.getElementById("match-report-data");
+  const DATA = JSON.parse(rawEl ? rawEl.textContent : "{}");
+  const PITCH_L = (DATA.meta && DATA.meta.pitch_length_m) || 105;
+  const PITCH_W = (DATA.meta && DATA.meta.pitch_width_m) || 68;
+  const TEAM_NAMES = DATA.team_labels || { "Team A": "Takım A", "Team B": "Takım B" };
+  const PLAYER_NAMES = DATA.player_names || {};
+
+  function playerLabel(tid) {
+    if (!tid) return "-";
+    if (PLAYER_NAMES[tid]) return PLAYER_NAMES[tid] + " (#" + tid + ")";
+    return "İz #" + tid;
+  }
+
+  function fmtTime(sec) {
+    if (sec === null || sec === undefined || isNaN(sec)) return "-";
+    const s = Math.max(0, Math.round(sec));
+    const mm = Math.floor(s / 60);
+    const ss = s % 60;
+    return String(mm).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
+  }
+
+  function normPt(x, y, attackDir, enabled) {
+    if (x === null || y === null || x === undefined || y === undefined) return null;
+    if (enabled && (attackDir === -1 || attackDir === "-1" || attackDir === "-x")) {
+      return { x: PITCH_L - Number(x), y: PITCH_W - Number(y) };
+    }
+    return { x: Number(x), y: Number(y) };
+  }
+
+  const SVG_NS = document.getElementById("pass-svg").namespaceURI;
+  function svgEl(tag, attrs) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const k in attrs) {
+        if (attrs[k] !== undefined && attrs[k] !== null) {
+          node.setAttribute(k, String(attrs[k]));
+        }
+      }
+    }
+    return node;
+  }
+
+  function drawPitch(targetGroup) {
+    while (targetGroup.firstChild) targetGroup.removeChild(targetGroup.firstChild);
+    const frag = document.createDocumentFragment();
+    const stripeW = PITCH_L / 10;
+    for (let i = 0; i < 10; i++) {
+      frag.appendChild(svgEl("rect", {
+        x: i * stripeW, y: 0, width: stripeW + 0.05, height: PITCH_W,
+        fill: i % 2 === 0 ? "#164e2b" : "#1a5c33"
+      }));
+    }
+    const lineAttrs = { fill: "none", stroke: "rgba(255,255,255,0.72)", "stroke-width": "0.35" };
+    frag.appendChild(svgEl("rect", Object.assign({ x: 0, y: 0, width: PITCH_L, height: PITCH_W }, lineAttrs)));
+    frag.appendChild(svgEl("line", Object.assign({ x1: PITCH_L / 2, y1: 0, x2: PITCH_L / 2, y2: PITCH_W }, lineAttrs)));
+    frag.appendChild(svgEl("circle", Object.assign({ cx: PITCH_L / 2, cy: PITCH_W / 2, r: 9.15 }, lineAttrs)));
+    frag.appendChild(svgEl("circle", { cx: PITCH_L / 2, cy: PITCH_W / 2, r: 0.45, fill: "rgba(255,255,255,0.85)" }));
+    // Ceza alanlari ve kale alanlari
+    frag.appendChild(svgEl("rect", Object.assign({ x: 0, y: 13.84, width: 16.5, height: 40.32 }, lineAttrs)));
+    frag.appendChild(svgEl("rect", Object.assign({ x: PITCH_L - 16.5, y: 13.84, width: 16.5, height: 40.32 }, lineAttrs)));
+    frag.appendChild(svgEl("rect", Object.assign({ x: 0, y: 24.84, width: 5.5, height: 18.32 }, lineAttrs)));
+    frag.appendChild(svgEl("rect", Object.assign({ x: PITCH_L - 5.5, y: 24.84, width: 5.5, height: 18.32 }, lineAttrs)));
+    frag.appendChild(svgEl("circle", { cx: 11, cy: 34, r: 0.4, fill: "rgba(255,255,255,0.8)" }));
+    frag.appendChild(svgEl("circle", { cx: PITCH_L - 11, cy: 34, r: 0.4, fill: "rgba(255,255,255,0.8)" }));
+    frag.appendChild(svgEl("path", Object.assign({ d: "M 16.5 26.69 A 9.15 9.15 0 0 1 16.5 41.31" }, lineAttrs)));
+    frag.appendChild(svgEl("path", Object.assign({ d: "M 88.5 26.69 A 9.15 9.15 0 0 0 88.5 41.31" }, lineAttrs)));
+    targetGroup.appendChild(frag);
+  }
+
+  // Ust bilgi rozetleri
+  const meta = DATA.meta || {};
+  const badgesEl = document.getElementById("meta-badges");
+  const durMin = meta.duration_sec ? (meta.duration_sec / 60).toFixed(1) + " dk" : "-";
+  const badges = [
+    { txt: TEAM_NAMES["Team A"], cls: "badge-a" },
+    { txt: TEAM_NAMES["Team B"], cls: "badge-b" },
+    { txt: "Süre: " + durMin },
+    { txt: meta.fps ? (meta.fps + " fps") : "FPS -" },
+    { txt: meta.is_calibrated ? "Kalibrasyon: Metre" : "Kalibrasyon: Yok" },
+  ];
+  if (meta.profile) badges.push({ txt: "Profil: " + meta.profile });
+  badges.forEach(function (b) {
+    const sp = document.createElement("span");
+    sp.className = "badge" + (b.cls ? " " + b.cls : "");
+    sp.textContent = b.txt;
+    badgesEl.appendChild(sp);
+  });
+
+  // Sekme gecisi
+  document.querySelectorAll(".tab-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const target = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      document.querySelectorAll(".tab-panel").forEach(function (p) {
+        p.classList.toggle("active", p.id === "tab-" + target);
+      });
+    });
+  });
+
+  drawPitch(document.getElementById("pass-pitch-bg"));
+  drawPitch(document.getElementById("press-pitch-bg"));
+
+  // =========================================================================
+  // PAS HARİTASI
+  // =========================================================================
+  const passEvents = ((DATA.passes && DATA.passes.events) || []).slice();
+  const maxDist = Math.max(40, Math.ceil(passEvents.reduce(function (m, e) {
+    return Math.max(m, e.distance || 0);
+  }, 0) / 5) * 5);
+  const maxMin = Math.max(1, Math.ceil(Math.max(
+    (meta.duration_sec || 0) / 60,
+    passEvents.reduce(function (m, e) { return Math.max(m, (e.end_time_sec || 0) / 60); }, 0)
+  ) * 2) / 2);
+
+  const lenMinEl = document.getElementById("len-min");
+  const lenMaxEl = document.getElementById("len-max");
+  const timeMinEl = document.getElementById("time-min");
+  const timeMaxEl = document.getElementById("time-max");
+  lenMinEl.max = String(maxDist); lenMaxEl.max = String(maxDist); lenMaxEl.value = String(maxDist);
+  timeMinEl.max = String(maxMin); timeMaxEl.max = String(maxMin); timeMaxEl.value = String(maxMin);
+
+  const passState = {
+    team: "ALL",
+    outcome: "ALL",
+    zoneMode: "both",
+    normDir: true,
+    zone: null,
+    selectedIdx: null,
+  };
+
+  if (!meta.is_calibrated) {
+    const w = document.getElementById("pass-cal-warn");
+    w.style.display = "block";
+    w.textContent = "Saha kalibrasyonu bulunmadığı için pas koordinatları piksel uzayından metreye çevrilemedi; harita üzerinde ok çizilmiyor.";
+  }
+
+  function setupFilterGroup(attrVal, stateObj, key, onChange) {
+    const grp = document.querySelector('[data-filter="' + attrVal + '"]');
+    if (!grp) return;
+    grp.querySelectorAll("button[data-val]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        stateObj[key] = btn.getAttribute("data-val");
+        grp.querySelectorAll("button[data-val]").forEach(function (b) { b.classList.toggle("active", b === btn); });
+        onChange();
+      });
+    });
+  }
+
+  setupFilterGroup("pass-team", passState, "team", renderPasses);
+  setupFilterGroup("pass-outcome", passState, "outcome", renderPasses);
+  setupFilterGroup("pass-zone-mode", passState, "zoneMode", renderPasses);
+
+  document.getElementById("btn-norm-dir").addEventListener("click", function () {
+    passState.normDir = !passState.normDir;
+    this.classList.toggle("active", passState.normDir);
+    this.textContent = "Soldan Sağa Hücum: " + (passState.normDir ? "Açık" : "Gerçek Yön");
+    renderPasses();
+  });
+
+  document.getElementById("btn-clear-zone").addEventListener("click", function () {
+    passState.zone = null;
+    document.getElementById("pass-zone-rect").style.display = "none";
+    renderPasses();
+  });
+
+  [lenMinEl, lenMaxEl, timeMinEl, timeMaxEl].forEach(function (inp) {
+    inp.addEventListener("input", renderPasses);
+  });
+
+  // Surukleyerek bolge secimi (SVG koordinat donusumu)
+  const passSvg = document.getElementById("pass-svg");
+  const zoneRectEl = document.getElementById("pass-zone-rect");
+  let dragStart = null;
+
+  function clientToPitch(svg, clientX, clientY) {
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = clientY;
+    const tr = pt.matrixTransform(ctm.inverse());
+    return {
+      x: Math.max(0, Math.min(PITCH_L, tr.x)),
+      y: Math.max(0, Math.min(PITCH_W, tr.y)),
+    };
+  }
+
+  passSvg.addEventListener("pointerdown", function (e) {
+    if (e.target && e.target.getAttribute && e.target.getAttribute("data-pass-idx") !== null) {
+      return;
+    }
+    dragStart = clientToPitch(passSvg, e.clientX, e.clientY);
+    passSvg.setPointerCapture(e.pointerId);
+    zoneRectEl.style.display = "block";
+    zoneRectEl.setAttribute("x", String(dragStart.x));
+    zoneRectEl.setAttribute("y", String(dragStart.y));
+    zoneRectEl.setAttribute("width", "0");
+    zoneRectEl.setAttribute("height", "0");
+  });
+
+  passSvg.addEventListener("pointermove", function (e) {
+    if (!dragStart) return;
+    const cur = clientToPitch(passSvg, e.clientX, e.clientY);
+    const x0 = Math.min(dragStart.x, cur.x);
+    const y0 = Math.min(dragStart.y, cur.y);
+    zoneRectEl.setAttribute("x", String(x0));
+    zoneRectEl.setAttribute("y", String(y0));
+    zoneRectEl.setAttribute("width", String(Math.abs(cur.x - dragStart.x)));
+    zoneRectEl.setAttribute("height", String(Math.abs(cur.y - dragStart.y)));
+  });
+
+  passSvg.addEventListener("pointerup", function (e) {
+    if (!dragStart) return;
+    const cur = clientToPitch(passSvg, e.clientX, e.clientY);
+    const w = Math.abs(cur.x - dragStart.x);
+    const h = Math.abs(cur.y - dragStart.y);
+    dragStart = null;
+    if (w < 1.5 || h < 1.5) {
+      zoneRectEl.style.display = passState.zone ? "block" : "none";
+      return;
+    }
+    passState.zone = {
+      x0: Math.min(cur.x, Number(zoneRectEl.getAttribute("x"))),
+      y0: Math.min(cur.y, Number(zoneRectEl.getAttribute("y"))),
+      x1: Math.min(PITCH_L, Number(zoneRectEl.getAttribute("x")) + w),
+      y1: Math.min(PITCH_W, Number(zoneRectEl.getAttribute("y")) + h),
+    };
+    renderPasses();
+  });
+
+  function inZone(pt, z) {
+    return pt && z && pt.x >= z.x0 && pt.x <= z.x1 && pt.y >= z.y0 && pt.y <= z.y1;
+  }
+
+  function showPassDetail(ev) {
+    const box = document.getElementById("pass-inspector");
+    if (!ev) {
+      box.innerHTML = '<div class="empty">Detay görmek için saha üzerindeki bir pas okuna tıklayın.</div>';
+      return;
+    }
+    const kind = ev.event_type === "completed_pass" ? "İsabetli Pas" : "Top Kaybı";
+    const rows = [
+      ["Dakika", fmtTime(ev.start_time_sec)],
+      ["Takım", TEAM_NAMES[ev.from_team] || ev.from_team],
+      ["Tür", kind],
+      ["Pası Atan", playerLabel(ev.from_track_id)],
+      ["Alan", playerLabel(ev.to_track_id)],
+      ["Uzunluk", ev.distance !== null && ev.distance !== undefined ? ev.distance + " m" : "veri yok"],
+      ["Havada / Süre", ev.duration_sec !== null && ev.duration_sec !== undefined ? ev.duration_sec + " sn" : "-"],
+    ];
+    box.innerHTML = rows.map(function (r) {
+      return '<div class="kv-row"><span>' + r[0] + '</span><strong>' + r[1] + '</strong></div>';
+    }).join("");
+  }
+
+  function renderPasses() {
+    let lMin = Number(lenMinEl.value);
+    let lMax = Number(lenMaxEl.value);
+    if (lMin > lMax) { const t = lMin; lMin = lMax; lMax = t; }
+    let tMin = Number(timeMinEl.value);
+    let tMax = Number(timeMaxEl.value);
+    if (tMin > tMax) { const t = tMin; tMin = tMax; tMax = t; }
+
+    document.getElementById("len-range-lbl").textContent = lMin + " – " + lMax + " m";
+    document.getElementById("time-range-lbl").textContent = tMin.toFixed(1) + " – " + tMax.toFixed(1) + " dk";
+
+    const layer = document.getElementById("pass-events-layer");
+    while (layer.firstChild) layer.removeChild(layer.firstChild);
+    const frag = document.createDocumentFragment();
+
+    let total = 0, okCnt = 0, failCnt = 0, distSum = 0, distCnt = 0;
+
+    for (let i = 0; i < passEvents.length; i++) {
+      const ev = passEvents[i];
+      if (passState.team !== "ALL" && ev.from_team !== passState.team) continue;
+      if (passState.outcome !== "ALL" && ev.event_type !== passState.outcome) continue;
+
+      const d = ev.distance;
+      if (d !== null && d !== undefined && (d < lMin || d > lMax)) continue;
+      const tMinEv = (ev.start_time_sec !== null && ev.start_time_sec !== undefined)
+        ? ev.start_time_sec / 60.0
+        : (ev.start_frame || 0) / ((meta.fps || 25) * 60.0);
+      if (tMinEv < tMin || tMinEv > tMax) continue;
+
+      const pStart = normPt(ev.start_x, ev.start_y, ev.attack_dir, passState.normDir);
+      const pEnd = normPt(ev.end_x, ev.end_y, ev.attack_dir, passState.normDir);
+
+      if (passState.zone) {
+        const sIn = inZone(pStart, passState.zone);
+        const eIn = inZone(pEnd, passState.zone);
+        if (passState.zoneMode === "from" && !sIn) continue;
+        if (passState.zoneMode === "to" && !eIn) continue;
+        if (passState.zoneMode === "both" && !(sIn || eIn)) continue;
+      }
+
+      total++;
+      if (ev.event_type === "completed_pass") okCnt++;
+      else failCnt++;
+      if (d !== null && d !== undefined) { distSum += d; distCnt++; }
+
+      if (!meta.is_calibrated || !pStart || !pEnd) continue;
+
+      const isOk = ev.event_type === "completed_pass";
+      const isSel = passState.selectedIdx === i;
+      const col = isSel ? "#fde047" : (isOk ? (ev.from_team === "Team B" ? "#38bdf8" : "#22c55e") : "#f97316");
+      const mEnd = isSel ? "url(#arr-sel)" : (isOk ? (ev.from_team === "Team B" ? "url(#arr-ok-b)" : "url(#arr-ok-a)") : "url(#arr-fail)");
+
+      const g = svgEl("g", { "data-pass-idx": i, style: "cursor:pointer;" });
+      g.appendChild(svgEl("line", {
+        x1: pStart.x, y1: pStart.y, x2: pEnd.x, y2: pEnd.y,
+        stroke: col,
+        "stroke-width": isSel ? "0.85" : "0.48",
+        "stroke-opacity": isSel ? "1" : "0.82",
+        "stroke-dasharray": isOk ? null : "1.3 0.8",
+        "marker-end": mEnd,
+        "data-pass-idx": i
+      }));
+      // Daha rahat tiklama icin gorunmez genis hat
+      g.appendChild(svgEl("line", {
+        x1: pStart.x, y1: pStart.y, x2: pEnd.x, y2: pEnd.y,
+        stroke: "transparent", "stroke-width": "2.2", "data-pass-idx": i
+      }));
+      if (!isOk) {
+        const sz = 0.8;
+        g.appendChild(svgEl("path", {
+          d: "M " + (pEnd.x - sz) + " " + (pEnd.y - sz) + " L " + (pEnd.x + sz) + " " + (pEnd.y + sz) +
+             " M " + (pEnd.x + sz) + " " + (pEnd.y - sz) + " L " + (pEnd.x - sz) + " " + (pEnd.y + sz),
+          stroke: col, "stroke-width": "0.45", "data-pass-idx": i
+        }));
+      }
+      frag.appendChild(g);
+    }
+    layer.appendChild(frag);
+
+    document.getElementById("st-total").textContent = String(total);
+    document.getElementById("st-ok").textContent = String(okCnt);
+    document.getElementById("st-fail").textContent = String(failCnt);
+    document.getElementById("st-acc").textContent = total > 0 ? ("%" + ((okCnt / total) * 100).toFixed(1)) : "%0";
+    document.getElementById("st-avg-len").textContent = distCnt > 0 ? ((distSum / distCnt).toFixed(1) + " m") : "veri yok";
+    document.getElementById("pass-zone-badge").textContent = passState.zone
+      ? ("Bölge: x=" + passState.zone.x0.toFixed(0) + "–" + passState.zone.x1.toFixed(0) + " m, y=" + passState.zone.y0.toFixed(0) + "–" + passState.zone.y1.toFixed(0) + " m")
+      : "Bölge seçimi: Tüm saha";
+  }
+
+  document.getElementById("pass-events-layer").addEventListener("click", function (e) {
+    const idxAttr = e.target && e.target.getAttribute("data-pass-idx");
+    if (idxAttr === null || idxAttr === undefined) return;
+    const idx = Number(idxAttr);
+    passState.selectedIdx = idx;
+    showPassDetail(passEvents[idx]);
+    renderPasses();
+  });
+
+  renderPasses();
+
+  // =========================================================================
+  // PRES HARİTASI
+  // =========================================================================
+  const pressingData = DATA.pressing || {};
+  const pressEvents = pressingData.events || [];
+  const pressState = { team: "ALL", outcome: "ALL", grid: true, normDir: true, selectedIdx: null };
+
+  if (pressingData.status !== "ok") {
+    const pw = document.getElementById("press-cal-warn");
+    pw.style.display = "block";
+    pw.textContent = pressingData.note || "Saha kalibrasyonu olmadığı için pres haritası üretilmedi.";
+  }
+
+  setupFilterGroup("press-team", pressState, "team", renderPressing);
+  setupFilterGroup("press-outcome", pressState, "outcome", renderPressing);
+
+  document.getElementById("btn-press-grid").addEventListener("click", function () {
+    pressState.grid = !pressState.grid;
+    this.classList.toggle("active", pressState.grid);
+    this.textContent = "6×4 Yoğunluk Izgarası: " + (pressState.grid ? "Açık" : "Kapalı");
+    renderPressing();
+  });
+  document.getElementById("btn-press-norm").addEventListener("click", function () {
+    pressState.normDir = !pressState.normDir;
+    this.classList.toggle("active", pressState.normDir);
+    this.textContent = "Soldan Sağa Hücum: " + (pressState.normDir ? "Açık" : "Gerçek Yön");
+    renderPressing();
+  });
+
+  function showPressDetail(ev) {
+    const box = document.getElementById("press-inspector");
+    if (!ev) {
+      box.innerHTML = '<div class="empty">Detay için sahadaki bir pres noktasına tıklayın.</div>';
+      return;
+    }
+    const ocMap = { won: "Kazanıldı (won)", lost: "Aşıldı (lost)", none: "Belirsiz (none)" };
+    const rows = [
+      ["Dakika", fmtTime(ev.time_sec)],
+      ["Takım", TEAM_NAMES[ev.team] || ev.team],
+      ["Pres Yapan", playerLabel(ev.track_id)],
+      ["Süre", (ev.duration_sec !== undefined ? ev.duration_sec + " sn" : "-")],
+      ["Sonuç", ocMap[ev.outcome] || ev.outcome],
+      ["Karşı Pres", ev.is_counterpress ? "Evet (≤ 5 sn)" : "Hayır"],
+    ];
+    box.innerHTML = rows.map(function (r) {
+      return '<div class="kv-row"><span>' + r[0] + '</span><strong>' + r[1] + '</strong></div>';
+    }).join("");
+  }
+
+  function renderPressing() {
+    const gridLayer = document.getElementById("press-grid-layer");
+    const ptLayer = document.getElementById("press-events-layer");
+    while (gridLayer.firstChild) gridLayer.removeChild(gridLayer.firstChild);
+    while (ptLayer.firstChild) ptLayer.removeChild(ptLayer.firstChild);
+
+    const cols = 6, rows = 4;
+    const cellW = PITCH_L / cols, cellH = PITCH_W / rows;
+    const counts = Array.from({ length: rows }, function () { return new Array(cols).fill(0); });
+    const filtered = [];
+
+    for (let i = 0; i < pressEvents.length; i++) {
+      const ev = pressEvents[i];
+      if (pressState.team !== "ALL" && ev.team !== pressState.team) continue;
+      if (pressState.outcome === "won" && ev.outcome !== "won") continue;
+      if (pressState.outcome === "not_won" && ev.outcome === "won") continue;
+      if (pressState.outcome === "cp" && !ev.is_counterpress) continue;
+
+      const pt = normPt(ev.x, ev.y, ev.attack_dir, pressState.normDir);
+      filtered.push({ idx: i, ev: ev, pt: pt });
+      if (pt) {
+        const c = Math.max(0, Math.min(cols - 1, Math.floor(pt.x / cellW)));
+        const r = Math.max(0, Math.min(rows - 1, Math.floor(pt.y / cellH)));
+        counts[r][c]++;
+      }
+    }
+
+    if (pressState.grid && pressingData.status === "ok") {
+      let maxC = 1;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (counts[r][c] > maxC) maxC = counts[r][c];
+      const gFrag = document.createDocumentFragment();
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const val = counts[r][c];
+          if (val <= 0) continue;
+          const alpha = (0.1 + 0.45 * (val / maxC)).toFixed(2);
+          gFrag.appendChild(svgEl("rect", {
+            x: c * cellW, y: r * cellH, width: cellW, height: cellH,
+            fill: "rgba(234, 179, 8, " + alpha + ")",
+            stroke: "rgba(255,255,255,0.18)", "stroke-width": "0.2"
+          }));
+        }
+      }
+      gridLayer.appendChild(gFrag);
+    }
+
+    const pFrag = document.createDocumentFragment();
+    let wonCnt = 0, cpCnt = 0;
+    filtered.forEach(function (item) {
+      const ev = item.ev;
+      if (ev.outcome === "won") wonCnt++;
+      if (ev.is_counterpress) cpCnt++;
+      if (!item.pt) return;
+      const isWon = ev.outcome === "won";
+      const isSel = pressState.selectedIdx === item.idx;
+      const fill = isWon ? "#22c55e" : "#ef4444";
+      if (ev.is_counterpress) {
+        pFrag.appendChild(svgEl("circle", {
+          cx: item.pt.x, cy: item.pt.y, r: 1.55,
+          fill: "none", stroke: "#eab308", "stroke-width": "0.4", "data-press-idx": item.idx
+        }));
+      }
+      pFrag.appendChild(svgEl("circle", {
+        cx: item.pt.x, cy: item.pt.y, r: isSel ? 1.35 : 0.95,
+        fill: fill, "fill-opacity": "0.88",
+        stroke: isSel ? "#ffffff" : "#0b1220", "stroke-width": isSel ? "0.45" : "0.25",
+        style: "cursor:pointer;", "data-press-idx": item.idx
+      }));
+    });
+    ptLayer.appendChild(pFrag);
+
+    document.getElementById("pr-total").textContent = String(filtered.length);
+    document.getElementById("pr-won").textContent = String(wonCnt);
+    document.getElementById("pr-pct").textContent = filtered.length > 0 ? ("%" + ((wonCnt / filtered.length) * 100).toFixed(1)) : "%0";
+    document.getElementById("pr-cp").textContent = String(cpCnt);
+  }
+
+  document.getElementById("press-events-layer").addEventListener("click", function (e) {
+    const idxAttr = e.target && e.target.getAttribute("data-press-idx");
+    if (idxAttr === null || idxAttr === undefined) return;
+    const idx = Number(idxAttr);
+    pressState.selectedIdx = idx;
+    showPressDetail(pressEvents[idx]);
+    renderPressing();
+  });
+
+  const pPlayersBody = document.getElementById("press-players-body");
+  (pressingData.player_pressures || []).slice(0, 12).forEach(function (pl) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + playerLabel(pl.track_id) + "</td><td>" + (TEAM_NAMES[pl.team] || pl.team) +
+      "</td><td>" + pl.pressures + "</td><td>" + pl.pressures_won + "</td>";
+    pPlayersBody.appendChild(tr);
+  });
+  renderPressing();
+
+  // =========================================================================
+  // MAÇ ÖZETİ (SOFASCORE TARZI KARŞILAŞTIRMA)
+  // =========================================================================
+  function isValidVal(v) {
+    return v !== null && v !== undefined && !Number.isNaN(Number(v));
+  }
+  function fmtMetric(v, suffix, digits) {
+    if (!isValidVal(v)) return '<span class="na-txt">veri yok</span>';
+    const num = Number(v);
+    const str = digits > 0 ? num.toFixed(digits) : String(Math.round(num));
+    return suffix ? (str + suffix) : str;
+  }
+
+  const poss = DATA.possession || {};
+  const passTeams = (DATA.passes && DATA.passes.team_stats) || {};
+  const pa = passTeams["Team A"] || {}, pb = passTeams["Team B"] || {};
+  const prTeams = (pressingData.status === "ok" && pressingData.team_stats) ? pressingData.team_stats : {};
+  const pra = prTeams["Team A"] || null, prb = prTeams["Team B"] || null;
+  const shapeTeams = (DATA.team_shape && DATA.team_shape.status === "ok") ? (DATA.team_shape.teams || {}) : {};
+  const sha = shapeTeams["Team A"] || null, shb = shapeTeams["Team B"] || null;
+  const xtTeams = (DATA.xt_summary && DATA.xt_summary.status === "ok") ? (DATA.xt_summary.team_xt_summary || {}) : {};
+  const xta = xtTeams["Team A"] || null, xtb = xtTeams["Team B"] || null;
+
+  const metrics = [
+    { label: "Topa Sahip Olma", a: poss.team_a_pct, b: poss.team_b_pct, suf: "%", dig: 1 },
+    { label: "Toplam Pas Girişimi", a: pa.attempted_passes, b: pb.attempted_passes, suf: "", dig: 0 },
+    { label: "İsabetli Pas", a: pa.completed_passes, b: pb.completed_passes, suf: "", dig: 0 },
+    { label: "Pas İsabeti", a: pa.pass_accuracy_pct, b: pb.pass_accuracy_pct, suf: "%", dig: 1 },
+    { label: "Top Kaybı", a: pa.turnovers, b: pb.turnovers, suf: "", dig: 0 },
+    { label: "Pres Sayısı", a: pra ? pra.pressures : null, b: prb ? prb.pressures : null, suf: "", dig: 0 },
+    { label: "Pres Başarısı", a: pra ? pra.press_success_pct : null, b: prb ? prb.press_success_pct : null, suf: "%", dig: 1 },
+    { label: "Karşı Pres", a: pra ? pra.counterpress_count : null, b: prb ? prb.counterpress_count : null, suf: "", dig: 0 },
+    { label: "Karşı Pres Başarısı", a: pra ? pra.counterpress_success_pct : null, b: prb ? prb.counterpress_success_pct : null, suf: "%", dig: 1 },
+    { label: "PPDA (yaklaşık)", a: pra ? pra.ppda_proxy : null, b: prb ? prb.ppda_proxy : null, suf: "", dig: 2 },
+    { label: "Savunma Hattı (Top Rakipteyken)", a: sha ? sha.out_of_possession_defensive_line_m : null, b: shb ? shb.out_of_possession_defensive_line_m : null, suf: " m", dig: 1 },
+    { label: "Takım Kompaktlığı", a: sha ? sha.compactness_area_m2 : null, b: shb ? shb.compactness_area_m2 : null, suf: " m²", dig: 0 },
+    { label: "Beklenen Tehdit (ΔxT Toplam)", a: xta ? xta.total_delta_xT : null, b: xtb ? xtb.total_delta_xT : null, suf: "", dig: 3 },
+  ];
+
+  const sumRowsEl = document.getElementById("summary-rows");
+  metrics.forEach(function (m) {
+    const va = isValidVal(m.a) ? Math.max(0, Number(m.a)) : 0;
+    const vb = isValidVal(m.b) ? Math.max(0, Number(m.b)) : 0;
+    const bothValid = isValidVal(m.a) && isValidVal(m.b) && (va + vb > 0);
+    const pctA = bothValid ? ((va / (va + vb)) * 100).toFixed(1) : (isValidVal(m.a) && va > 0 ? "100" : "0");
+    const pctB = bothValid ? ((vb / (va + vb)) * 100).toFixed(1) : (isValidVal(m.b) && vb > 0 ? "100" : "0");
+
+    const row = document.createElement("div");
+    row.className = "cmp-row";
+    row.innerHTML =
+      '<div class="cmp-top">' +
+        '<div class="va">' + fmtMetric(m.a, m.suf, m.dig) + '</div>' +
+        '<div class="vname">' + m.label + '</div>' +
+        '<div class="vb">' + fmtMetric(m.b, m.suf, m.dig) + '</div>' +
+      '</div>' +
+      '<div class="cmp-bars">' +
+        '<div class="bar-track left"><div class="bar-fill-a" style="width:' + pctA + '%;"></div></div>' +
+        '<div class="bar-track right"><div class="bar-fill-b" style="width:' + pctB + '%;"></div></div>' +
+      '</div>';
+    sumRowsEl.appendChild(row);
+  });
+
+  if (pressingData.ppda_note) {
+    const noteEl = document.getElementById("summary-ppda-note");
+    noteEl.style.display = "block";
+    noteEl.textContent = "PPDA (yaklaşık) notu: " + pressingData.ppda_note;
+  }
+
+  // Elle girilen olay ozet satirlari (P4-4 baglantisi)
+  const manualSummary = (DATA.manual_events && DATA.manual_events.summary) || {};
+  const mLabels = [
+    ["goal", "Gol"], ["shot", "Şut"], ["shot_on_target", "İsabetli Şut"],
+    ["yellow_card", "Sarı Kart"], ["red_card", "Kırmızı Kart"],
+    ["foul", "Faul"], ["corner", "Korner"], ["offside", "Ofsayt"],
+  ];
+  const activeManual = mLabels.filter(function (pair) { return Boolean(manualSummary[pair[0]]); });
+  if (activeManual.length > 0) {
+    document.getElementById("manual-events-summary-block").style.display = "block";
+    const mBox = document.getElementById("manual-summary-rows");
+    activeManual.forEach(function (pair) {
+      const k = pair[0], lbl = pair[1];
+      const sa = (manualSummary[k] && manualSummary[k]["Team A"]) || 0;
+      const sb = (manualSummary[k] && manualSummary[k]["Team B"]) || 0;
+      const tot = sa + sb;
+      const pA = tot > 0 ? ((sa / tot) * 100).toFixed(1) : "0";
+      const pB = tot > 0 ? ((sb / tot) * 100).toFixed(1) : "0";
+      const r = document.createElement("div");
+      r.className = "cmp-row";
+      r.innerHTML =
+        '<div class="cmp-top"><div class="va">' + sa + '</div><div class="vname">' + lbl +
+        ' <span class="manual-tag">Elle</span></div><div class="vb">' + sb + '</div></div>' +
+        '<div class="cmp-bars"><div class="bar-track left"><div class="bar-fill-a" style="width:' + pA +
+        '%;"></div></div><div class="bar-track right"><div class="bar-fill-b" style="width:' + pB + '%;"></div></div></div>';
+      mBox.appendChild(r);
+    });
+  }
+})();
+</script>
+</body>
+</html>

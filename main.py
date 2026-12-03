@@ -462,6 +462,15 @@ def main():
                     )
                 else:
                     print("Tempo & Anomali -> Saha kalibrasyonu gerekli.")
+
+            if analytics_summary is not None:
+                try:
+                    from modules.report.builder import build_match_report
+
+                    report_path = build_match_report(export_dir)
+                    print(f"[Rapor] Etkileşimli maç raporu oluşturuldu: {report_path}")
+                except Exception as exc:
+                    print(f"[Rapor] UYARI: Etkileşimli rapor üretilemedi: {exc}")
         finally:
             if homography_log is not None:
                 homography_log.close()

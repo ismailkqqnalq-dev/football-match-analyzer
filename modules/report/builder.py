@@ -1,0 +1,251 @@
+"""
+builder.py
+----------
+Tek dosya (self-contained) etkileşimli maç raporu (`match_report.html`) üretir.
+İnternet bağlantısı, CDN veya harici kütüphane gerektirmez; şablon içine yalnızca
+gerekli olay ve özet verilerini JSON olarak gömer.
+"""
+
+import json
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+from config import config
+
+_TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html")
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+def _strip_urls(obj: Any) -> Any:
+    """Rapor JSON'unda yanlışlıkla harici URL kalmasını önler."""
+    if isinstance(obj, str):
+        return _URL_RE.sub("", obj).strip()
+    if isinstance(obj, dict):
+        return {str(k): _strip_urls(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_urls(v) for v in obj]
+    return obj
+
+
+def _extract_xt_summary(run_dir: str) -> Optional[Dict[str, Any]]:
+    """ml_reports/ml_analysis_summary.json varsa yalnızca temiz xT özetini okur (grid/URL hariç)."""
+    ml_path = os.path.join(run_dir, "ml_reports", config.EXPORT_ML_SUMMARY_FILENAME)
+    if not os.path.isfile(ml_path):
+        return None
+    try:
+        with open(ml_path, "r", encoding="utf-8") as fh:
+            ml_data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+    xt = ml_data.get("xt_analysis")
+    if not isinstance(xt, dict) or xt.get("status") != "ok":
+        return None
+
+    team_xt = xt.get("team_xt_summary") or {}
+    clean_teams: Dict[str, Dict[str, Any]] = {}
+    for tname in ("Team A", "Team B"):
+        info = team_xt.get(tname)
+        if isinstance(info, dict):
+            clean_teams[tname] = {
+                "events": info.get("events"),
+                "total_delta_xT": info.get("total_delta_xT"),
+                "mean_delta_xT": info.get("mean_delta_xT"),
+                "total_expected_xT": info.get("total_expected_xT"),
+            }
+    if not clean_teams:
+        return None
+
+    return {
+        "status": "ok",
+        "evaluated_events_count": xt.get("evaluated_events_count"),
+        "mean_delta_xT": xt.get("mean_delta_xT"),
+        "mean_expected_xT": xt.get("mean_expected_xT"),
+        "team_xt_summary": clean_teams,
+    }
+
+
+def _extract_calibration_meta(run_dir: str) -> Dict[str, Any]:
+    """calibration_summary.json varsa profil bilgisini okur."""
+    cal_path = os.path.join(run_dir, config.EXPORT_CALIBRATION_SUMMARY_FILENAME)
+    if not os.path.isfile(cal_path):
+        return {}
+    try:
+        with open(cal_path, "r", encoding="utf-8") as fh:
+            cal = json.load(fh)
+        return {
+            "profile": cal.get("profile"),
+            "profile_reason": cal.get("profile_reason"),
+            "frames_processed": cal.get("frames_processed"),
+        }
+    except (OSError, ValueError):
+        return {}
+
+
+def _compact_team_shape(team_shape: Dict[str, Any]) -> Dict[str, Any]:
+    """Takım şekli sözlüğünden rapor için gerekli hafif alanları seçer (ham kare listelerini daraltır)."""
+    if not isinstance(team_shape, dict):
+        return {"status": "unavailable"}
+    if team_shape.get("status") != "ok":
+        return {"status": team_shape.get("status", "unavailable")}
+
+    teams_in = team_shape.get("teams") or {}
+    teams_out: Dict[str, Any] = {}
+    for tname in ("Team A", "Team B"):
+        tinfo = teams_in.get(tname)
+        if not isinstance(tinfo, dict):
+            teams_out[tname] = None
+            continue
+        teams_out[tname] = {
+            "coverage": tinfo.get("coverage"),
+            "player_count": tinfo.get("player_count"),
+            "attack_direction": tinfo.get("attack_direction"),
+            "centroid_x": tinfo.get("centroid_x"),
+            "centroid_y": tinfo.get("centroid_y"),
+            "defensive_line_x": tinfo.get("defensive_line_x"),
+            "attacking_line_x": tinfo.get("attacking_line_x"),
+            "out_of_possession_defensive_line_m": tinfo.get("out_of_possession_defensive_line_m"),
+            "depth": tinfo.get("depth"),
+            "width": tinfo.get("width"),
+            "compactness_area_m2": tinfo.get("compactness_area_m2"),
+        }
+
+    return {
+        "status": "ok",
+        "mode": team_shape.get("mode"),
+        "halves_detected": team_shape.get("halves_detected"),
+        "attack_directions": team_shape.get("attack_directions"),
+        "teams": teams_out,
+    }
+
+
+def build_report_payload(run_dir: str) -> Dict[str, Any]:
+    """Dışa aktarım klasöründeki özetlerden rapor JSON payload'ını oluşturur."""
+    summary_path = os.path.join(run_dir, config.EXPORT_ANALYTICS_SUMMARY_FILENAME)
+    if not os.path.isfile(summary_path):
+        raise FileNotFoundError(
+            f"Analiz özeti bulunamadı: {summary_path}. Önce MatchAnalyzer çalıştırın."
+        )
+
+    with open(summary_path, "r", encoding="utf-8") as fh:
+        analytics = json.load(fh)
+
+    fps = float(analytics.get("fps") or 25.0)
+    possession = analytics.get("possession") or {}
+    total_frames = int(possession.get("total_frames") or 0)
+    duration_sec = round(total_frames / fps, 1) if total_frames > 0 and fps > 0 else 0.0
+
+    passes_raw = analytics.get("passes") or {}
+    passes_payload = {
+        "mode": passes_raw.get("mode"),
+        "total_completed_passes": passes_raw.get("total_completed_passes", 0),
+        "total_turnovers": passes_raw.get("total_turnovers", 0),
+        "team_stats": passes_raw.get("team_stats") or {},
+        "events": passes_raw.get("events") or [],
+    }
+
+    pressing_raw = analytics.get("pressing")
+    if isinstance(pressing_raw, dict):
+        pressing_payload = dict(pressing_raw)
+        if "player_pressures" in pressing_payload and isinstance(pressing_payload["player_pressures"], list):
+            pressing_payload["player_pressures"] = pressing_payload["player_pressures"][:30]
+    else:
+        pressing_payload = {
+            "status": "not_available",
+            "note": "Pres verisi üretilmemiş.",
+        }
+
+    cal_meta = _extract_calibration_meta(run_dir)
+
+    manual_events_payload: Dict[str, Any] = {
+        "events": [],
+        "summary": {},
+        "warnings": [],
+    }
+    try:
+        from modules.report.manual_events import (  # noqa: WPS433
+            read_manual_events_csv,
+            summarize_manual_events,
+        )
+
+        manual_csv = os.path.join(
+            run_dir,
+            getattr(config, "EXPORT_MANUAL_EVENTS_FILENAME", "manual_events.csv"),
+        )
+        if os.path.isfile(manual_csv):
+            m_events, m_warnings = read_manual_events_csv(manual_csv)
+            manual_events_payload = {
+                "events": m_events,
+                "summary": summarize_manual_events(m_events),
+                "warnings": m_warnings,
+            }
+    except ImportError:
+        pass
+
+    payload: Dict[str, Any] = {
+        "meta": {
+            "fps": fps,
+            "is_calibrated": bool(analytics.get("is_calibrated", False)),
+            "pitch_length_m": float(config.PITCH_LENGTH_M),
+            "pitch_width_m": float(config.PITCH_WIDTH_M),
+            "duration_sec": duration_sec,
+            "profile": cal_meta.get("profile"),
+            "run_dir_name": os.path.basename(os.path.abspath(run_dir)),
+        },
+        "team_labels": {
+            "Team A": "Takım A",
+            "Team B": "Takım B",
+        },
+        # İleride oyuncu adı eşlemesi (track_id -> ad) doğrudan buraya doldurulabilir
+        "player_names": {},
+        "possession": {
+            "mode": possession.get("mode"),
+            "total_frames": total_frames,
+            "controlled_frames": possession.get("controlled_frames", 0),
+            "team_a_frames": possession.get("team_a_frames", 0),
+            "team_b_frames": possession.get("team_b_frames", 0),
+            "team_a_pct": possession.get("team_a_pct"),
+            "team_b_pct": possession.get("team_b_pct"),
+        },
+        "passes": passes_payload,
+        "pressing": pressing_payload,
+        "team_shape": _compact_team_shape(analytics.get("team_shape") or {}),
+        "xt_summary": _extract_xt_summary(run_dir),
+        "manual_events": manual_events_payload,
+    }
+    return _strip_urls(payload)
+
+
+def build_match_report(
+    run_dir: str,
+    output_path: Optional[str] = None,
+    template_path: Optional[str] = None,
+) -> str:
+    """
+    Verilen çıktı klasöründen kendi kendine yeten `match_report.html` dosyasını üretir.
+    """
+    tpl_path = template_path or _TEMPLATE_PATH
+    with open(tpl_path, "r", encoding="utf-8") as fh:
+        template_html = fh.read()
+
+    payload = build_report_payload(run_dir)
+    json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    # </script> vb. kapatma dizilerini güvenli kaçışa al
+    safe_json = json_str.replace("</", "<\\/")
+
+    placeholder = "__MATCH_REPORT_DATA_JSON__"
+    if placeholder not in template_html:
+        raise ValueError(f"Şablonda '{placeholder}' yer tutucusu bulunamadı: {tpl_path}")
+
+    final_html = template_html.replace(placeholder, safe_json, 1)
+
+    report_filename = getattr(config, "EXPORT_MATCH_REPORT_FILENAME", "match_report.html")
+    out_file = output_path or os.path.join(run_dir, report_filename)
+    parent = os.path.dirname(os.path.abspath(out_file))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(out_file, "w", encoding="utf-8") as fh:
+        fh.write(final_html)
+
+    return out_file
