@@ -57,6 +57,8 @@ _ALLOWED_TOP_LEVEL_ARTIFACTS = {
     "tracking_data.db",
     "homography_log.csv",
     "calibration_summary.json",
+    "match_report.html",
+    "manual_events.csv",
 }
 _ALLOWED_ML_ARTIFACTS = {
     "ml_analysis_summary.json",

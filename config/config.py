@@ -487,6 +487,8 @@ PITCH_CAL_FIXED_HEALTH_SEC = 10.0           # sabit kamerada sağlık kontrolü 
 # A2-2: Kare bazında homografi kaydı
 EXPORT_HOMOGRAPHY_LOG_FILENAME = "homography_log.csv"
 EXPORT_CALIBRATION_SUMMARY_FILENAME = "calibration_summary.json"
+EXPORT_MATCH_REPORT_FILENAME = "match_report.html"
+EXPORT_MANUAL_EVENTS_FILENAME = "manual_events.csv"
 
 # Roboflow football-field-detection 32-keypoint köşe sırası (0..31),
 # 105.0m x 68.0m IFAB standart saha koordinatlarına hizalı.
@@ -633,6 +635,11 @@ PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
 HALFTIME_MIN_GAP_SEC = 60.0
 HALFTIME_MIN_FRAMES_FOR_SWAP = 60
+# Pres metrikleri (P4-2): top sahibine yaklasma mesafesi, sonuc penceresi, karsi pres ve PPDA bolgesi
+PRESS_RADIUS_M = 3.0            # Rakip oyuncunun top sahibine bu mesafeden (m) yakinlasmasi pres baslatir
+PRESS_OUTCOME_SEC = 3.0         # Pres baslangicindan sonra sonucun (won/lost/none) izlenecegi pencere (sn)
+COUNTERPRESS_SEC = 5.0          # Top kaybi sonrasinda karsi pres ve geri kazanim penceresi (sn)
+PPDA_DEFENSIVE_ZONE_RATIO = 0.60  # PPDA proxy icin rakibin kendi sahasinin ilk %60'i (0..63 m)
 
 # ------------------------------------------------------------------
 # TAKTİK VE SCOUTING MAKİNE ÖĞRENMESİ MOTORU (ADIM 8) AYARLARI

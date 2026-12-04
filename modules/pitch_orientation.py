@@ -1248,3 +1248,42 @@ def lookup_attack_directions(
         dirs[mask & is_b] = db
 
     return dirs
+
+
+def normalize_to_attack_right(
+    x: Optional[float],
+    y: Optional[float],
+    attack_dir: Optional[Any],
+    pitch_length: float = float(config.PITCH_LENGTH_M),
+    pitch_width: float = float(config.PITCH_WIDTH_M),
+) -> Tuple[Optional[float], Optional[float]]:
+    """
+    Saha koordinatını "pası atan / topa sahip takım soldan sağa (+x) hücum ediyor"
+    düzenine çevirir.
+
+    attack_dir == -1 (veya '-x' / '-1') olduğunda saha 180° döndürülür:
+    (pitch_length - x, pitch_width - y) — böylece sol/sağ kanat ilişkisi korunur.
+    Koordinatlar None veya sonlu değilse (None, None) döner.
+    """
+    if x is None or y is None:
+        return (None, None)
+    try:
+        fx = float(x)
+        fy = float(y)
+    except (TypeError, ValueError):
+        return (None, None)
+    if not (math.isfinite(fx) and math.isfinite(fy)):
+        return (None, None)
+
+    is_left = False
+    if isinstance(attack_dir, str):
+        is_left = attack_dir.strip().lower() in ("-1", "-x")
+    elif attack_dir is not None:
+        try:
+            is_left = float(attack_dir) < 0
+        except (TypeError, ValueError):
+            is_left = False
+
+    if is_left:
+        return (float(pitch_length) - fx, float(pitch_width) - fy)
+    return (fx, fy)
