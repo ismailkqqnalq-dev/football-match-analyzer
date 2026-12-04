@@ -124,3 +124,24 @@ def test_p5_2_clip_extraction_playlist_cli_and_api_whitelist(tmp_path):
     assert _is_allowed_artifact_name("clips/toplanti_01.mp4") is True
     assert _is_allowed_artifact_name("clips/../secret.mp4") is False
     assert _is_allowed_artifact_name("clips/evil.py") is False
+
+
+def test_p5_3_report_contains_clip_player_playlist_and_print_pdf(tmp_path):
+    run_dir = tmp_path / "p5_report"
+    run_dir.mkdir()
+    MatchAnalyzer(None, fps=25.0).export_all(output_dir=str(run_dir), generate_heatmaps=False)
+    out_html = build_match_report(str(run_dir))
+    html = open(out_html, "r", encoding="utf-8").read()
+
+    assert "http://" not in html.lower()
+    assert "https://" not in html.lower()
+    assert len(html.encode("utf-8")) < 2 * 1024 * 1024
+    for marker in (
+        'id="video-file-input"',
+        'id="clip-video"',
+        'id="btn-print-pdf"',
+        "@media print",
+        'id="tab-clips"',
+        'id="btn-download-playlist"',
+    ):
+        assert marker in html
