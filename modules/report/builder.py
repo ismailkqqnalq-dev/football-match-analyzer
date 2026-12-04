@@ -83,6 +83,35 @@ def _extract_calibration_meta(run_dir: str) -> Dict[str, Any]:
         return {}
 
 
+def _extract_model_manifest(run_dir: str) -> Optional[Dict[str, Any]]:
+    """model_manifest.json varsa dedektör ve saha modeli parmak izi özetini okur."""
+    m_path = os.path.join(
+        run_dir, getattr(config, "EXPORT_MODEL_MANIFEST_FILENAME", "model_manifest.json")
+    )
+    if not os.path.isfile(m_path):
+        return None
+    try:
+        with open(m_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    models_in = raw.get("models")
+    if not isinstance(models_in, dict):
+        return None
+    out: Dict[str, Any] = {}
+    for key in ("detector", "pitch_calibrator"):
+        info = models_in.get(key)
+        if isinstance(info, dict):
+            sha = info.get("sha256")
+            out[key] = {
+                "filename": info.get("filename"),
+                "exists": bool(info.get("exists", False)),
+                "size_bytes": info.get("size_bytes"),
+                "sha256_short": sha[:12] if isinstance(sha, str) and sha else None,
+            }
+    return out or None
+
+
 def _compact_team_shape(team_shape: Dict[str, Any]) -> Dict[str, Any]:
     """Takım şekli sözlüğünden rapor için gerekli hafif alanları seçer (ham kare listelerini daraltır)."""
     if not isinstance(team_shape, dict):
@@ -192,6 +221,7 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
             "duration_sec": duration_sec,
             "profile": cal_meta.get("profile"),
             "run_dir_name": os.path.basename(os.path.abspath(run_dir)),
+            "models": _extract_model_manifest(run_dir),
         },
         "team_labels": {
             "Team A": "Takım A",

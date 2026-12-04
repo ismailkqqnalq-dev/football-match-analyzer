@@ -397,6 +397,61 @@
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn-sm {
+    padding: 5px 9px;
+    font-size: 0.78rem;
+  }
+  .inspector-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .video-card {
+    background: var(--panel);
+    border: 1px solid #3b82f6;
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .video-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 0.84rem;
+  }
+  .model-foot {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  @media print {
+    body { background: #ffffff !important; color: #111827 !important; }
+    .tabs, .topbar-actions, #video-player-card, .tab-panel { display: none !important; }
+    #tab-summary { display: block !important; }
+    .topbar, .card {
+      background: #ffffff !important;
+      color: #111827 !important;
+      border-color: #d1d5db !important;
+      box-shadow: none !important;
+    }
+    .badge, .note-box {
+      background: #f3f4f6 !important;
+      color: #111827 !important;
+      border-color: #d1d5db !important;
+    }
+    .cmp-top .vname, .brand .sub, .na-txt, .model-foot { color: #4b5563 !important; }
+    .bar-track { background: #e5e7eb !important; }
+    .summary-card { max-width: 100% !important; margin: 0 !important; }
   }
 </style>
 </head>
@@ -408,14 +463,31 @@
       <div class="sub" id="meta-subtitle">Çevrimdışı etkileşimli taktik görünüm</div>
     </div>
     <div class="badges" id="meta-badges"></div>
+    <div class="topbar-actions" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+      <label class="btn-secondary btn-sm" for="video-file-input">Maç Videosu Bağla</label>
+      <input id="video-file-input" type="file" accept="video/*" style="display:none;">
+      <button class="btn-secondary btn-sm" id="btn-print-pdf" type="button">PDF / Yazdır</button>
+    </div>
   </header>
 
   <nav class="tabs" role="tablist">
     <button class="tab-btn active" data-tab="passes">Pas Haritası</button>
     <button class="tab-btn" data-tab="pressing">Pres Haritası</button>
     <button class="tab-btn" data-tab="summary">Maç Özeti</button>
+    <button class="tab-btn" data-tab="clips">Toplantı Klipleri (<span id="playlist-count">0</span>)</button>
     <button class="tab-btn" data-tab="manual">Olay Ekle</button>
   </nav>
+
+  <section id="video-player-card" class="video-card" style="display:none;">
+    <div class="video-bar">
+      <strong id="video-clip-status">Maç videosu bağlı — haritadan bir olaya tıklayıp "Videoda İzle" deyin.</strong>
+      <div style="display:flex; gap:6px;">
+        <button class="btn-secondary btn-sm" id="btn-replay-clip" type="button">Tekrar Oynat</button>
+        <button class="pill-btn danger" id="btn-close-video" type="button">Gizle</button>
+      </div>
+    </div>
+    <video id="clip-video" controls style="width:100%; max-height:380px; border-radius:8px; background:#000;"></video>
+  </section>
 
   <!-- TAB 1: PAS HARİTASI -->
   <section id="tab-passes" class="tab-panel active">
@@ -602,6 +674,30 @@
       <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
         <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
         <div id="manual-summary-rows"></div>
+      </div>
+      <div id="summary-model-foot" class="model-foot" style="display:none;"></div>
+    </div>
+  </section>
+
+  <!-- TAB 4: TOPLANTI KLİPLERİ (P5-3) -->
+  <section id="tab-clips" class="tab-panel">
+    <div class="card summary-card">
+      <h3>Toplantı Klibi Listesi (5 sn Önce – 5 sn Sonra)</h3>
+      <p style="font-size:0.83rem; color:var(--muted); margin-top:0;">
+        Pas veya Pres haritasından beğendiğiniz olayları buraya ekleyin. Üstten maç videosunu bağlayarak
+        doğrudan tarayıcıda izleyebilir ya da <code>meeting_playlist.json</code> dosyasını indirip tek komutta
+        birleşik toplantı videosu (MP4) üretebilirsiniz:
+        <br><code>python utils/export_clips.py --video &lt;mac.mp4&gt; --playlist meeting_playlist.json --output toplanti.mp4</code>
+      </p>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <button class="btn-primary btn-sm" id="btn-download-playlist" type="button">meeting_playlist.json İndir</button>
+        <button class="btn-secondary btn-sm" id="btn-clear-playlist" type="button">Listeyi Temizle</button>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Dakika</th><th>Takım</th><th>Olay</th><th>İşlem</th></tr></thead>
+          <tbody id="playlist-tbody"></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -926,7 +1022,17 @@
     ];
     box.innerHTML = rows.map(function (r) {
       return '<div class="kv-row"><span>' + r[0] + '</span><strong>' + r[1] + '</strong></div>';
-    }).join("");
+    }).join("") +
+      '<div class="inspector-actions">' +
+      '<button type="button" class="btn-primary btn-sm" id="btn-watch-pass">▶ Videoda İzle (-5 sn)</button>' +
+      '<button type="button" class="btn-secondary btn-sm" id="btn-add-pass-pl">+ Toplantı Listesine Ekle</button>' +
+      '</div>';
+    document.getElementById("btn-watch-pass").addEventListener("click", function () {
+      playEventClip(ev, kind + " (" + (TEAM_NAMES[ev.from_team] || ev.from_team) + ")");
+    });
+    document.getElementById("btn-add-pass-pl").addEventListener("click", function () {
+      addEventToPlaylist(ev, kind);
+    });
   }
 
   function renderPasses() {
@@ -1075,7 +1181,17 @@
     ];
     box.innerHTML = rows.map(function (r) {
       return '<div class="kv-row"><span>' + r[0] + '</span><strong>' + r[1] + '</strong></div>';
-    }).join("");
+    }).join("") +
+      '<div class="inspector-actions">' +
+      '<button type="button" class="btn-primary btn-sm" id="btn-watch-press">▶ Videoda İzle (-5 sn)</button>' +
+      '<button type="button" class="btn-secondary btn-sm" id="btn-add-press-pl">+ Toplantı Listesine Ekle</button>' +
+      '</div>';
+    document.getElementById("btn-watch-press").addEventListener("click", function () {
+      playEventClip(ev, "Pres: " + (ocMap[ev.outcome] || ev.outcome));
+    });
+    document.getElementById("btn-add-press-pl").addEventListener("click", function () {
+      addEventToPlaylist(ev, "Pres (" + ev.outcome + ")");
+    });
   }
 
   function renderPressing() {
@@ -1350,6 +1466,153 @@
   });
 
   renderManualEvents();
+
+  // =========================================================================
+  // P5-3: HARİTADAN VİDEO KLİBİ OYNATMA, TOPLANTI LİSTESİ VE PDF YAZDIRMA
+  // =========================================================================
+  const videoInputEl = document.getElementById("video-file-input");
+  const videoCardEl = document.getElementById("video-player-card");
+  const videoEl = document.getElementById("clip-video");
+  const videoStatusEl = document.getElementById("video-clip-status");
+  let activeClipStart = 0;
+  let activeClipEnd = null;
+  let videoLoaded = false;
+  const playlistEvents = [];
+
+  if (meta.models) {
+    const mParts = [];
+    if (meta.models.detector && meta.models.detector.filename) {
+      mParts.push("Dedektör: " + meta.models.detector.filename + (meta.models.detector.sha256_short ? " [" + meta.models.detector.sha256_short + "]" : ""));
+    }
+    if (meta.models.pitch_calibrator && meta.models.pitch_calibrator.filename) {
+      mParts.push("Saha modeli: " + meta.models.pitch_calibrator.filename + (meta.models.pitch_calibrator.sha256_short ? " [" + meta.models.pitch_calibrator.sha256_short + "]" : ""));
+    }
+    if (mParts.length > 0) {
+      const mf = document.getElementById("summary-model-foot");
+      mf.style.display = "block";
+      mf.textContent = "Model parmak izi — " + mParts.join(" · ");
+    }
+  }
+
+  document.getElementById("btn-print-pdf").addEventListener("click", function () {
+    window.print();
+  });
+
+  videoInputEl.addEventListener("change", function () {
+    const f = this.files && this.files[0];
+    if (!f) return;
+    if (videoEl.src) URL.revokeObjectURL(videoEl.src);
+    videoEl.src = URL.createObjectURL(f);
+    videoLoaded = true;
+    videoCardEl.style.display = "block";
+    videoStatusEl.textContent = "Bağlı video: " + f.name + " — haritadan bir olaya tıklayıp izleyebilirsiniz.";
+  });
+
+  videoEl.addEventListener("timeupdate", function () {
+    if (activeClipEnd !== null && videoEl.currentTime >= activeClipEnd) {
+      videoEl.pause();
+      activeClipEnd = null;
+    }
+  });
+
+  document.getElementById("btn-replay-clip").addEventListener("click", function () {
+    if (!videoLoaded) return;
+    videoEl.currentTime = activeClipStart;
+    activeClipEnd = activeClipStart + 10.0;
+    videoEl.play().catch(function () {});
+  });
+
+  document.getElementById("btn-close-video").addEventListener("click", function () {
+    videoEl.pause();
+    videoCardEl.style.display = "none";
+  });
+
+  function resolveEvSec(ev) {
+    if (ev.start_time_sec !== null && ev.start_time_sec !== undefined) return Number(ev.start_time_sec);
+    if (ev.time_sec !== null && ev.time_sec !== undefined) return Number(ev.time_sec);
+    if (ev.start_frame !== undefined) return Number(ev.start_frame) / (meta.fps || 25);
+    if (ev.frame_idx !== undefined) return Number(ev.frame_idx) / (meta.fps || 25);
+    return 0;
+  }
+
+  function playEventClip(ev, title) {
+    const t = resolveEvSec(ev);
+    const tEnd = (ev.end_time_sec !== null && ev.end_time_sec !== undefined) ? Number(ev.end_time_sec) : t;
+    activeClipStart = Math.max(0, t - 5.0);
+    activeClipEnd = tEnd + 5.0;
+    videoCardEl.style.display = "block";
+    if (!videoLoaded) {
+      videoStatusEl.textContent = "Önce üstteki 'Maç Videosu Bağla' düğmesinden maçın MP4 dosyasını seçin (" + fmtTime(activeClipStart) + " – " + fmtTime(activeClipEnd) + ").";
+      return;
+    }
+    videoStatusEl.textContent = "Oynatılıyor: " + title + " (" + fmtTime(activeClipStart) + " → " + fmtTime(activeClipEnd) + ")";
+    videoEl.currentTime = activeClipStart;
+    videoEl.play().catch(function () {});
+    videoCardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function renderPlaylist() {
+    document.getElementById("playlist-count").textContent = String(playlistEvents.length);
+    const tb = document.getElementById("playlist-tbody");
+    while (tb.firstChild) tb.removeChild(tb.firstChild);
+    playlistEvents.forEach(function (item, idx) {
+      const ev = item.event;
+      const t = resolveEvSec(ev);
+      const tm = TEAM_NAMES[ev.from_team || ev.team] || (ev.from_team || ev.team || "-");
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td>" + (idx + 1) + "</td>" +
+        "<td>" + fmtTime(t) + "</td>" +
+        "<td>" + tm + "</td>" +
+        "<td>" + item.label + "</td>" +
+        '<td><button type="button" class="pill-btn active" data-pl-play="' + idx + '">▶ İzle</button> ' +
+        '<button type="button" class="pill-btn danger" data-pl-del="' + idx + '">Sil</button></td>';
+      tb.appendChild(tr);
+    });
+  }
+
+  function addEventToPlaylist(ev, label) {
+    playlistEvents.push({ label: label, event: ev });
+    renderPlaylist();
+  }
+
+  document.getElementById("playlist-tbody").addEventListener("click", function (e) {
+    const pIdx = e.target && e.target.getAttribute("data-pl-play");
+    if (pIdx !== null && pIdx !== undefined) {
+      const it = playlistEvents[Number(pIdx)];
+      if (it) playEventClip(it.event, it.label);
+      return;
+    }
+    const dIdx = e.target && e.target.getAttribute("data-pl-del");
+    if (dIdx !== null && dIdx !== undefined) {
+      playlistEvents.splice(Number(dIdx), 1);
+      renderPlaylist();
+    }
+  });
+
+  document.getElementById("btn-clear-playlist").addEventListener("click", function () {
+    playlistEvents.length = 0;
+    renderPlaylist();
+  });
+
+  document.getElementById("btn-download-playlist").addEventListener("click", function () {
+    const out = {
+      events: playlistEvents.map(function (it) {
+        return Object.assign({ label: it.label }, it.event);
+      })
+    };
+    const blob = new Blob([JSON.stringify(out, null, 2)], { type: "application/json;charset=utf-8;" });
+    const a = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = "meeting_playlist.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  renderPlaylist();
 })();
 </script>
 </body>
