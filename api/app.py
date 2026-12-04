@@ -59,6 +59,7 @@ _ALLOWED_TOP_LEVEL_ARTIFACTS = {
     "calibration_summary.json",
     "match_report.html",
     "manual_events.csv",
+    "model_manifest.json",
 }
 _ALLOWED_ML_ARTIFACTS = {
     "ml_analysis_summary.json",

@@ -371,6 +371,19 @@ def main():
                     f"({cal_summary['profile_reason']}) | özet: {cal_summary_path}"
                 )
 
+            try:
+                from modules.model_manifest import write_model_manifest
+
+                manifest_path = write_model_manifest(
+                    export_dir=export_dir,
+                    detector_path=getattr(detector, "model_path", config.YOLO_MODEL_PATH),
+                    pitch_model_path=config.PITCH_KEYPOINT_MODEL_PATH,
+                    extra={"tracker": args.tracker, "fps": round(float(vp.fps), 3)},
+                )
+                print(f"[Manifest] Model parmak izi kaydedildi: {manifest_path}")
+            except Exception as exc:
+                print(f"[Manifest] UYARI: model_manifest.json yazılamadı: {exc}")
+
             # Adım 7 ve Adım 8 için veri kaynağını seç (SQLite -> CSV -> bellek)
             def _load_match_analyzer() -> MatchAnalyzer:
                 if sql_out_path and os.path.isfile(sql_out_path):
