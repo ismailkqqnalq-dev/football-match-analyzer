@@ -49,6 +49,7 @@ from modules.security import (
 _MAIN_PY = _REPO_ROOT / "main.py"
 _ALLOWED_TRACKERS = {"deepsort", "bytetrack"}
 _SAFE_PNG_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]+\.png$")
+_SAFE_MP4_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]+\.mp4$")
 _ALLOWED_TOP_LEVEL_ARTIFACTS = {
     "match_analytics_summary.json",
     "possession_timeline.csv",
@@ -91,6 +92,8 @@ def _is_allowed_artifact_name(artifact_name: str) -> bool:
             return (fname in _ALLOWED_ML_ARTIFACTS) or bool(_SAFE_PNG_NAME_RE.fullmatch(fname))
         if folder == "heatmaps":
             return bool(_SAFE_PNG_NAME_RE.fullmatch(fname))
+        if folder == "clips":
+            return bool(_SAFE_MP4_NAME_RE.fullmatch(fname))
 
     return False
 
@@ -103,7 +106,7 @@ def _collect_job_artifacts(export_dir: Path) -> List[str]:
     for name in sorted(_ALLOWED_TOP_LEVEL_ARTIFACTS):
         if (export_dir / name).is_file():
             found.append(name)
-    for sub in ("ml_reports", "heatmaps"):
+    for sub in ("ml_reports", "heatmaps", "clips"):
         sub_dir = export_dir / sub
         if sub_dir.is_dir():
             for child in sorted(sub_dir.iterdir()):

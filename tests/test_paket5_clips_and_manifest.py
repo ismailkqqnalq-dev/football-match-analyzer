@@ -60,3 +60,67 @@ def test_p5_1_model_manifest_sha256_and_report_embedding(tmp_path):
     assert data["meta"]["models"]["detector"]["filename"] == "det.pt"
     assert data["meta"]["models"]["detector"]["sha256_short"] == expected_sha[:12]
     assert data["meta"]["models"]["pitch_calibrator"]["exists"] is False
+
+
+def _make_dummy_video(path: str, fps: float = 25.0, n_frames: int = 125) -> None:
+    import cv2
+    import numpy as np
+
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(path, fourcc, fps, (320, 240))
+    assert writer.isOpened()
+    for i in range(n_frames):
+        frame = np.full((240, 320, 3), (30, 90, 30), dtype=np.uint8)
+        cv2.putText(frame, f"F={i}", (20, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+        writer.write(frame)
+    writer.release()
+
+
+def test_p5_2_clip_extraction_playlist_cli_and_api_whitelist(tmp_path):
+    import cv2
+    from modules.report.clip_exporter import export_playlist_video, extract_event_clip
+    from utils import export_clips
+
+    vid = str(tmp_path / "match.mp4")
+    _make_dummy_video(vid, fps=25.0, n_frames=125)  # 5.0 sn
+
+    ev1 = {"event_type": "completed_pass", "from_team": "Team A", "start_time_sec": 1.0, "end_time_sec": 1.5, "distance": 14.2}
+    ev2 = {"event_type": "turnover", "from_team": "Team B", "start_time_sec": 3.5, "end_time_sec": 4.0, "distance": 11.0}
+
+    # Tek klip kesimi (0.5 sn once/sonra -> ~1.5 sn = ~38 kare)
+    single_mp4 = str(tmp_path / "single.mp4")
+    info = extract_event_clip(vid, ev1, single_mp4, pre_sec=0.5, post_sec=0.5, draw_banner=True)
+    assert os.path.isfile(single_mp4)
+    assert info["frames_written"] >= 30
+    cap = cv2.VideoCapture(single_mp4)
+    assert cap.isOpened() and int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == info["frames_written"]
+    cap.release()
+
+    # Toplanti klibi (playlist birlestirme)
+    pl_mp4 = str(tmp_path / "meeting.mp4")
+    pl_info = export_playlist_video(vid, [ev1, ev2], pl_mp4, pre_sec=0.5, post_sec=0.5)
+    assert os.path.isfile(pl_mp4)
+    assert pl_info["clip_count"] == 2
+    assert pl_info["total_frames"] >= 60
+
+    # CLI: playlist JSON + split-dir
+    pl_json = tmp_path / "meeting_playlist.json"
+    pl_json.write_text(json.dumps({"events": [ev1, ev2]}), encoding="utf-8")
+    cli_mp4 = str(tmp_path / "cli_out.mp4")
+    split_dir = str(tmp_path / "split_clips")
+    res = export_clips.main([
+        "--video", vid,
+        "--playlist", str(pl_json),
+        "--pre-sec", "0.4",
+        "--post-sec", "0.4",
+        "--output", cli_mp4,
+        "--split-dir", split_dir,
+    ])
+    assert os.path.isfile(cli_mp4)
+    assert res["playlist"]["clip_count"] == 2
+    assert len(res["split_clips"]) == 2
+
+    # API clips/*.mp4 beyaz listesi ve guvenlik kontrolleri
+    assert _is_allowed_artifact_name("clips/toplanti_01.mp4") is True
+    assert _is_allowed_artifact_name("clips/../secret.mp4") is False
+    assert _is_allowed_artifact_name("clips/evil.py") is False
