@@ -311,3 +311,247 @@ def test_p4_2_pressing_not_calibrated_returns_status_only():
     assert "events" not in pr
     assert "team_stats" not in pr
 
+
+def test_ppda_no_double_counting_won_press_and_turnover_and_multi_presser():
+    """
+    El ile hesaplanmis PPDA senaryosu:
+    - Team A (+1) kendi ilk %60 bolgesinde (x <= 63 m):
+      1) A1 (20, 34) -> A2 (35, 34) tamamlanmis pas #1
+      2) A2 (35, 34) -> A1 (22, 34) tamamlanmis pas #2
+      3) A1 (22, 34) topu tutarken B1 ve B2 ayni anda 3 m icinde pres yapar (2 won press),
+         ardindan A1 -> B1 (30, 34) pas kesilir (1 turnover).
+    - Beklenen (Team B):
+      * opp_passes_in_zone == 2 (tamamlanmis)
+      * opp_pass_attempts_in_zone == 3 (2 tamamlanmis + 1 turnover pas denemesi)
+      * def_actions_in_zone == 1 (2 won press + 1 turnover ayni top kazanimi -> tekillestirilmis!)
+      * ppda_proxy == 3.0
+    """
+    fps = 10.0
+    rows = []
+    for f in range(60):
+        rows.append(_make_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps, True))
+        a1_x = 20.0 if f < 20 else 22.0
+        rows.append(_make_row(f, "A1", "player", "Team A", a1_x, 34.0, fps, True))
+        rows.append(_make_row(f, "A2", "player", "Team A", 35.0, 34.0, fps, True))
+
+        # B1 ve B2: f=36..41 arasi A1'e (22, 34) <= 2 m mesafede pres yapar, sonra B1 (30, 34)'te topu kapar
+        if 36 <= f <= 41:
+            b1_x, b1_y = 24.0, 34.0
+            b2_x, b2_y = 22.0, 32.0
+        elif f >= 42:
+            b1_x, b1_y = 30.0, 34.0
+            b2_x, b2_y = 60.0, 20.0
+        else:
+            b1_x, b1_y = 70.0, 20.0
+            b2_x, b2_y = 75.0, 48.0
+        rows.append(_make_row(f, "B1", "player", "Team B", b1_x, b1_y, fps, True))
+        rows.append(_make_row(f, "B2", "player", "Team B", b2_x, b2_y, fps, True))
+
+        if f <= 5:
+            bx, by = 20.0, 34.0
+        elif f < 14:
+            frac = (f - 5) / 9.0
+            bx, by = 20.0 + frac * 15.0, 34.0
+        elif f <= 20:
+            bx, by = 35.0, 34.0
+        elif f < 30:
+            frac = (f - 20) / 10.0
+            bx, by = 35.0 - frac * 13.0, 34.0
+        elif f <= 41:
+            bx, by = 22.0, 34.0
+        elif f < 49:
+            frac = (f - 41) / 8.0
+            bx, by = 22.0 + frac * 8.0, 34.0
+        else:
+            bx, by = 30.0, 34.0
+        rows.append(_make_row(f, "ball", "ball", "Team A", bx, by, fps, True))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    pr = analyzer.compute_pressing(tl, ps)
+
+    # 2 tamamlanmis pas + 1 turnover olusmus olmali
+    a_events = [e for e in ps["events"] if e["from_team"] == "Team A"]
+    assert sum(1 for e in a_events if e["event_type"] == "completed_pass") == 2
+    assert sum(1 for e in a_events if e["event_type"] == "turnover") == 1
+
+    # B1 ve B2 ayri pres olaylari olarak kazanmis olmali ama PPDA paydasinda tek aksiyon sayilmali
+    b_won_press = [e for e in pr["events"] if e["team"] == "Team B" and e["outcome"] == "won"]
+    assert len(b_won_press) == 2
+
+    b_stats = pr["team_stats"]["Team B"]
+    assert b_stats["opp_passes_in_zone"] == 2
+    assert b_stats["opp_pass_attempts_in_zone"] == 3
+    assert b_stats["def_actions_in_zone"] == 1
+    assert b_stats["ppda_proxy"] == pytest.approx(3.0)
+    assert "tekilleştirilerek" in pr["ppda_note"].lower()
+
+
+def test_ppda_excludes_unforced_turnovers_and_out_of_zone_recoveries():
+    """
+    Pay ve payda kurallarini ayri ayri dogrular:
+    - Bolgeden (start_x <= 63) baslayan ama savunmanin kendi %40'inda (end_x > 63) karsiladigi
+      uzun top turnover: paya (pas denemesi) girer, paydaya girmez.
+    - Savunmanin topu kazanmadigi (to_team=None) top kaybi: paya girer, paydaya girmez.
+    - Bolgede savunmanin kestigi turnover (to_team='Team B', end_x <= 63): hem paya hem paydaya girer.
+    - Bolge disindaki (start_x > 63) tamamlanmis pas: ne paya ne paydaya girer.
+    El ile beklenen: 2 completed + 3 failed in zone = 5 pas denemesi; 1 savunma aksiyonu -> PPDA = 5.0.
+    """
+    fps = 10.0
+    rows = []
+    # Minimal kalibre takip verisi (Team A +1, Team B -1; hic pres olusmasin diye oyuncular uzak)
+    for f in range(40):
+        rows.append(_make_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps, True))
+        rows.append(_make_row(f, "A1", "player", "Team A", 30.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B1", "player", "Team B", 80.0, 34.0, fps, True))
+        bx = 30.0 if f < 20 else 80.0
+        rows.append(_make_row(f, "ball", "ball", "Team A", bx, 34.0, fps, True))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+
+    synthetic_pass_stats = {
+        "events": [
+            # Bolgede tamamlanmis pas #1 (paya girer)
+            {
+                "event_type": "completed_pass", "from_team": "Team A", "to_team": "Team A",
+                "start_frame": 2, "end_frame": 5, "start_x": 20.0, "start_y": 30.0,
+                "end_x": 35.0, "end_y": 30.0, "attack_dir": 1,
+            },
+            # Bolgede tamamlanmis pas #2 (paya girer)
+            {
+                "event_type": "completed_pass", "from_team": "Team A", "to_team": "Team A",
+                "start_frame": 6, "end_frame": 9, "start_x": 45.0, "start_y": 30.0,
+                "end_x": 55.0, "end_y": 30.0, "attack_dir": 1,
+            },
+            # Bolge disinda tamamlanmis pas (start_x=75 > 63 -> paya girmez)
+            {
+                "event_type": "completed_pass", "from_team": "Team A", "to_team": "Team A",
+                "start_frame": 10, "end_frame": 13, "start_x": 75.0, "start_y": 30.0,
+                "end_x": 85.0, "end_y": 30.0, "attack_dir": 1,
+            },
+            # Bolgeden uzun top turnover, ama Team B kendi %40'inda aliyor (end_x=80 > 63 -> pay +1, payda 0)
+            {
+                "event_type": "turnover", "from_team": "Team A", "to_team": "Team B",
+                "start_frame": 14, "end_frame": 22, "start_x": 30.0, "start_y": 34.0,
+                "end_x": 80.0, "end_y": 34.0, "attack_dir": 1,
+            },
+            # Savunmanin etkisi olmayan top kaybi (to_team=None -> pay +1, payda 0)
+            {
+                "event_type": "turnover", "from_team": "Team A", "to_team": None,
+                "start_frame": 23, "end_frame": 26, "start_x": 25.0, "start_y": 10.0,
+                "end_x": 40.0, "end_y": 0.0, "attack_dir": 1,
+            },
+            # Bolgede savunmanin kestigi gercek turnover (to_team='Team B', end_x=50 <= 63 -> pay +1, payda +1)
+            {
+                "event_type": "turnover", "from_team": "Team A", "to_team": "Team B",
+                "start_frame": 28, "end_frame": 32, "start_x": 40.0, "start_y": 34.0,
+                "end_x": 50.0, "end_y": 34.0, "attack_dir": 1,
+            },
+        ]
+    }
+
+    pr = analyzer.compute_pressing(tl, synthetic_pass_stats)
+    b_stats = pr["team_stats"]["Team B"]
+    assert b_stats["opp_passes_in_zone"] == 2
+    assert b_stats["opp_pass_attempts_in_zone"] == 5
+    assert b_stats["def_actions_in_zone"] == 1
+    assert b_stats["ppda_proxy"] == pytest.approx(5.0)
+
+
+def test_ppda_ignores_self_press_when_carrier_team_flickers():
+    """Top sahibinin tek karelik takim etiketi titremesi kendi kendine pres uretmemeli."""
+    fps = 10.0
+    rows = []
+    for f in range(25):
+        rows.append(_make_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps, True))
+        # A1 cogunlukla Team A ama f=5'te yanlislikla Team B gorunuyor; B1 cok uzakta
+        a1_team = "Team B" if f == 5 else "Team A"
+        rows.append(_make_row(f, "A1", "player", a1_team, 30.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B1", "player", "Team B", 85.0, 34.0, fps, True))
+        bx = 30.0 if f <= 12 else 85.0
+        rows.append(_make_row(f, "ball", "ball", "Team A", bx, 34.0, fps, True))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    pr = analyzer.compute_pressing(tl, ps)
+
+    assert all(e["track_id"] != e["carrier_track_id"] for e in pr["events"])
+    assert pr["team_stats"]["Team B"]["pressures"] == 0
+    assert pr["team_stats"]["Team B"]["def_actions_in_zone"] == 0
+    assert pr["team_stats"]["Team B"]["ppda_proxy"] is None
+
+
+def test_ppda_negative_attack_dir_and_two_separate_recoveries():
+    """
+    Rakip -1 yonune (sagdan sola, kendi kalesi x=105) hucum ederken ilk %60 bolgesi x >= 42 m'dir.
+    Iki ayri top kazanimi (arada rakip kontrolu yenilenerek) tekillestirmede birlestirilmez -> 2 aksiyon.
+    El ile beklenen (Team A savunurken, rakip Team B):
+      - Bolgede (x >= 42) 2 tamamlanmis pas + 2 turnover = 4 pas denemesi
+      - Bolgede (end_x >= 42) 2 ayri turnover kazanimi -> def_actions_in_zone == 2
+      - ppda_proxy == 4 / 2 = 2.0
+    """
+    fps = 10.0
+    rows = []
+    # Team A (+1, kale x=5), Team B (-1, kale x=100). Oyuncular uzak -> 0 pres, saf turnover testi.
+    # f=0..9: B kontrol, f=10..19: A kontrol (kazanim #1), f=20..29: B kontrol, f=30..39: A kontrol (kazanim #2)
+    for f in range(40):
+        rows.append(_make_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps, True))
+        rows.append(_make_row(f, "A1", "player", "Team A", 60.0, 34.0, fps, True))
+        rows.append(_make_row(f, "B1", "player", "Team B", 85.0, 34.0, fps, True))
+        bx = 85.0 if (f < 10 or 20 <= f < 30) else 60.0
+        rows.append(_make_row(f, "ball", "ball", "Team A", bx, 34.0, fps, True))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+
+    synthetic_pass_stats = {
+        "events": [
+            # Team B (-1) kendi ilk %60'inda (x=90 -> nx=15 <= 63) tamamlanmis pas #1
+            {
+                "event_type": "completed_pass", "from_team": "Team B", "to_team": "Team B",
+                "start_frame": 1, "end_frame": 4, "start_x": 90.0, "start_y": 34.0,
+                "end_x": 75.0, "end_y": 34.0, "attack_dir": -1,
+            },
+            # Team B (-1) kendi ilk %60'inda (x=50 -> nx=55 <= 63) tamamlanmis pas #2
+            {
+                "event_type": "completed_pass", "from_team": "Team B", "to_team": "Team B",
+                "start_frame": 21, "end_frame": 24, "start_x": 50.0, "start_y": 34.0,
+                "end_x": 45.0, "end_y": 34.0, "attack_dir": -1,
+            },
+            # Team B (-1) bolge disinda (x=30 -> nx=75 > 63) tamamlanmis pas (sayilmaz)
+            {
+                "event_type": "completed_pass", "from_team": "Team B", "to_team": "Team B",
+                "start_frame": 25, "end_frame": 27, "start_x": 30.0, "start_y": 34.0,
+                "end_x": 20.0, "end_y": 34.0, "attack_dir": -1,
+            },
+            # Kazanim #1: start x=85 (nx=20 <= 63), end x=60 (nx=45 <= 63) -> pay +1, payda +1
+            {
+                "event_type": "turnover", "from_team": "Team B", "to_team": "Team A",
+                "start_frame": 8, "end_frame": 12, "start_x": 85.0, "start_y": 34.0,
+                "end_x": 60.0, "end_y": 34.0, "attack_dir": -1,
+            },
+            # Kazanim #2 (farkli blok): start x=80 (nx=25 <= 63), end x=60 (nx=45 <= 63) -> pay +1, payda +1
+            {
+                "event_type": "turnover", "from_team": "Team B", "to_team": "Team A",
+                "start_frame": 28, "end_frame": 32, "start_x": 80.0, "start_y": 34.0,
+                "end_x": 60.0, "end_y": 34.0, "attack_dir": -1,
+            },
+        ]
+    }
+
+    pr = analyzer.compute_pressing(tl, synthetic_pass_stats)
+    a_stats = pr["team_stats"]["Team A"]
+    assert a_stats["opp_passes_in_zone"] == 2
+    assert a_stats["opp_pass_attempts_in_zone"] == 4
+    assert a_stats["def_actions_in_zone"] == 2
+    assert a_stats["ppda_proxy"] == pytest.approx(2.0)
+
+
+
