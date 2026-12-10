@@ -41,6 +41,7 @@ from modules.analytics_common import (
 from modules.duel_stats import compute_ground_duels as _compute_ground_duels_fn
 from modules.pitch_orientation import (
     compute_ball_kinematic_filter,
+    detect_ball_direction_breaks,
     compute_pixel_scale_px_per_m,
     has_discontinuity_between,
     filter_ball_outliers,
@@ -197,6 +198,7 @@ class MatchAnalyzer:
         )
         self._orientation_cache: Optional[Tuple[int, bool, np.ndarray, List[str], List[Dict[str, Any]]]] = None
         self._last_kinematic_info: Optional[Dict[str, Any]] = None
+        self._last_direction_break_info: Optional[List[Dict[str, Any]]] = None
 
     # ----------------------------------------------------------------
     def _compute_bounds(self) -> Tuple[float, float, float, float]:
@@ -422,6 +424,7 @@ class MatchAnalyzer:
         Her karede topa en yakın oyuncuyu belirler, çoğunluk oyuyla titreşimleri
         yumuşatır ve takım/oyuncu topa sahip olma istatistiklerini hesaplar.
         """
+        self._last_direction_break_info = None
         coord_space = "pitch_meters" if self.is_calibrated else "pixel_fallback"
         x_col, y_col = ("pitch_x", "pitch_y") if self.is_calibrated else ("pixel_x", "pixel_y")
         max_dist = (
@@ -644,6 +647,40 @@ class MatchAnalyzer:
             preserve_frame_team=False,
         )
 
+        # Opsiyonel tek dokunuş (yön kırılması) kuralı: kısa dokunuşları yumuşatmayı beklemeden yaz
+        touch_flags: Optional[np.ndarray] = None
+        if bool(getattr(config, "PASS_DIRECTION_BREAK_ENABLED", False)):
+            touch_flags = np.zeros(n, dtype=bool)
+            touches = detect_ball_direction_breaks(
+                ball_fids=ball_fids,
+                ball_xs=ball_xs,
+                ball_ys=ball_ys,
+                ball_is_pred=ball_is_pred,
+                nearest_dists=nearest_dists,
+                nearest_codes=raw_tid_codes,
+                valid_ctrl_mask=valid_ctrl_mask,
+                fps=self.fps,
+                scale=float(kin["scale_px_per_m"]),
+            )
+            for tc_info in touches:
+                r = tc_info["row"]
+                tcode = tc_info["code"]
+                owner = int(smoothed_tid_codes[r])
+                tc_info["track_id"] = tid_list[tcode]
+                tc_info["owner_before"] = tid_list[owner] if owner >= 0 else None
+                # Muhafazakâr: yalnızca sahipsiz kareye yazılır; başka oyuncunun yumuşatılmış
+                # sahipliğini (>= 3/5 oy) ezmez.
+                tc_info["applied"] = owner < 0
+                tmc = int(raw_team_codes[r])
+                if tmc < 0:
+                    tmc = int(tid_to_team_code[tcode])
+                tc_info["team"] = team_list[tmc] if tmc >= 0 else None
+                if owner < 0:
+                    smoothed_tid_codes[r] = tcode
+                    smoothed_team_codes[r] = tmc
+                    touch_flags[r] = True
+            self._last_direction_break_info = touches
+
         ts_out = np.where(
             np.isfinite(ball_ts),
             np.round(ball_ts, 3),
@@ -665,6 +702,8 @@ class MatchAnalyzer:
             "smoothed_track_id": sm_tids_out,
             "smoothed_team": sm_teams_out,
         })
+        if touch_flags is not None:
+            timeline_df["touch_source"] = np.where(touch_flags, "direction_break", "")
 
         team_a_code = team_list.index("Team A") if "Team A" in team_list else -2
         team_b_code = team_list.index("Team B") if "Team B" in team_list else -2
@@ -783,6 +822,12 @@ class MatchAnalyzer:
         c_fids = timeline_df["frame_idx"].to_numpy(dtype=np.int64)[valid]
         c_bx = timeline_df["ball_x"].to_numpy(dtype=np.float64)[valid]
         c_by = timeline_df["ball_y"].to_numpy(dtype=np.float64)[valid]
+        # Yön kırılması dokunuşları tek kare sürebilir; minimum süre filtresinden muaf tutulur
+        c_touch = (
+            (timeline_df["touch_source"].to_numpy() == "direction_break")[valid]
+            if "touch_source" in timeline_df.columns
+            else None
+        )
 
         # Ardışık aynı track_id karelerini kontrol periyotlarına (spell) dönüştür
         change_idx = np.flatnonzero(c_tids[1:] != c_tids[:-1]) + 1
@@ -802,7 +847,8 @@ class MatchAnalyzer:
         for st, en in zip(spell_starts, spell_ends):
             st_i = int(st)
             en_i = int(en)
-            if (en_i - st_i + 1) < min_control_frames:
+            is_touch = c_touch is not None and bool(c_touch[st_i:en_i + 1].all())
+            if (en_i - st_i + 1) < min_control_frames and not is_touch:
                 continue
             tmc = int(c_teams[st_i])
             if tmc < 0 and en_i > st_i:
@@ -819,6 +865,7 @@ class MatchAnalyzer:
                 "start_y": float(c_by[st_i]),
                 "end_x": float(c_bx[en_i]),
                 "end_y": float(c_by[en_i]),
+                **({"direction_break": is_touch} if c_touch is not None else {}),
             })
 
         # Aynı takımın iki periyodu arasına sıkışmış kısa tek rakip periyodu atlanır
@@ -836,10 +883,14 @@ class MatchAnalyzer:
         self,
         timeline_df: pd.DataFrame,
         halves: Optional[List[Dict[str, Any]]] = None,
+        rejected: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Top kontrolündeki oyuncu geçişlerinden başarılı pasları, top kayıplarını
         ve takım pas ağını (pass network) çıkarır.
+
+        `rejected` bir liste verilirse süre/mesafe/hız/süreksizlik filtresine takılıp
+        elenen oyuncu geçişleri (etiketleme adayı olarak) oraya eklenir; çıktıyı etkilemez.
         """
         empty_summary = {
             "mode": "pitch_meters" if self.is_calibrated else "pixel_fallback",
@@ -893,14 +944,35 @@ class MatchAnalyzer:
             gap_sec = (s2["start_frame"] - s1["end_frame"]) / self.fps
             move_dist = math.hypot(s2["start_x"] - s1["end_x"], s2["start_y"] - s1["end_y"])
 
-            if gap_sec > config.PASS_MAX_GAP_SEC or move_dist < min_move:
+            def _reject(reason: str) -> None:
+                if rejected is not None:
+                    rejected.append({
+                        "reason": reason,
+                        "from_track_id": s1["track_id"],
+                        "to_track_id": s2["track_id"],
+                        "from_team": s1["team"],
+                        "to_team": s2["team"],
+                        "start_frame": s1["end_frame"],
+                        "end_frame": s2["start_frame"],
+                        "gap_sec": gap_sec,
+                        "distance": move_dist,
+                    })
+
+            if gap_sec > config.PASS_MAX_GAP_SEC:
+                _reject("max_gap")
+                continue
+            if move_dist < min_move:
+                _reject("min_move")
                 continue
             if gap_sec + 1e-6 < min_pass_duration_sec:
+                _reject("min_duration")
                 continue
             pass_speed = move_dist / max(gap_sec, 1.0 / self.fps)
             if pass_speed > max_pass_speed:
+                _reject("max_speed")
                 continue
             if has_discontinuity_between(s1["end_frame"], s2["start_frame"], disc_starts, disc_ends):
+                _reject("ball_discontinuity")
                 continue
             if s1["team"] not in ("Team A", "Team B") or s2["team"] not in ("Team A", "Team B"):
                 continue
@@ -935,6 +1007,11 @@ class MatchAnalyzer:
                 "end_x": round(float(s2["start_x"]), 2) if self.is_calibrated else None,
                 "end_y": round(float(s2["start_y"]), 2) if self.is_calibrated else None,
                 "attack_dir": attack_dir,
+                **(
+                    {"detection": "direction_break" if (s1["direction_break"] or s2["direction_break"]) else "possession"}
+                    if "direction_break" in s1
+                    else {}
+                ),
             })
 
         team_stats: Dict[str, Dict[str, Any]] = {}
