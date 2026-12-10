@@ -671,6 +671,23 @@
       </div>
       <div id="summary-rows"></div>
       <div id="summary-ppda-note" class="note-box" style="display:none;"></div>
+      <div id="advanced-passing-block" style="display:none; margin-top:14px;">
+        <h3>Gelişmiş Pas İstatistikleri</h3>
+        <div id="advanced-passing-note" class="note-box" style="display:none; margin-top:0; margin-bottom:8px;"></div>
+        <div class="tbl-wrap" id="advanced-passing-tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Metrik</th>
+                <th id="adv-th-a">Takım A</th>
+                <th id="adv-th-b">Takım B</th>
+              </tr>
+            </thead>
+            <tbody id="advanced-passing-tbody"></tbody>
+          </table>
+        </div>
+        <div id="advanced-passing-coverage" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
+      </div>
       <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
         <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
         <div id="manual-summary-rows"></div>
@@ -1355,6 +1372,56 @@
     const noteEl = document.getElementById("summary-ppda-note");
     noteEl.style.display = "block";
     noteEl.textContent = "PPDA (yaklaşık) notu: " + pressingData.ppda_note;
+  }
+
+  // Gelismis pas istatistikleri tablosu (takim bazinda)
+  const advData = DATA.advanced_passing || null;
+  if (advData) {
+    const advBlock = document.getElementById("advanced-passing-block");
+    const advNote = document.getElementById("advanced-passing-note");
+    const advTblWrap = document.getElementById("advanced-passing-tbl-wrap");
+    const advTbody = document.getElementById("advanced-passing-tbody");
+    const advCov = document.getElementById("advanced-passing-coverage");
+    advBlock.style.display = "block";
+    document.getElementById("adv-th-a").textContent = TEAM_NAMES["Team A"];
+    document.getElementById("adv-th-b").textContent = TEAM_NAMES["Team B"];
+    if (advData.status !== "ok" || !advData.team_stats) {
+      advTblWrap.style.display = "none";
+      advNote.style.display = "block";
+      advNote.textContent = advData.note || "Saha kalibrasyonu olmadığı için gelişmiş pas istatistikleri üretilmedi.";
+    } else {
+      const aa = advData.team_stats["Team A"] || {};
+      const ab = advData.team_stats["Team B"] || {};
+      function fmtCross(t) {
+        if (!isValidVal(t.crosses)) return '<span class="na-txt">veri yok</span>';
+        const c = Math.round(Number(t.crosses));
+        const ok = isValidVal(t.crosses_completed) ? Math.round(Number(t.crosses_completed)) : 0;
+        return c > 0 ? (c + " (" + ok + " başarılı)") : "0";
+      }
+      function fmtPct(v) {
+        if (!isValidVal(v)) return '<span class="na-txt">veri yok</span>';
+        return "%" + Number(v).toFixed(1);
+      }
+      function fmtInt(v) {
+        if (!isValidVal(v)) return '<span class="na-txt">veri yok</span>';
+        return String(Math.round(Number(v)));
+      }
+      const advRows = [
+        ["Orta", fmtCross(aa), fmtCross(ab)],
+        ["Başarılı Orta %", fmtPct(aa.cross_accuracy_pct), fmtPct(ab.cross_accuracy_pct)],
+        ["Progresif Pas", fmtInt(aa.progressive_passes), fmtInt(ab.progressive_passes)],
+        ["Son 1/3 Girişi", fmtInt(aa.final_third_entries), fmtInt(ab.final_third_entries)],
+        ["Ceza Sahası Girişi", fmtInt(aa.box_entries), fmtInt(ab.box_entries)],
+      ];
+      advRows.forEach(function (r) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td>" + r[0] + "</td><td>" + r[1] + "</td><td>" + r[2] + "</td>";
+        advTbody.appendChild(tr);
+      });
+      if (advData.coverage && advData.coverage.note) {
+        advCov.textContent = "Kapsam: " + advData.coverage.note;
+      }
+    }
   }
 
   // Elle girilen olaylar (P4-4): ozet + form + CSV indirme

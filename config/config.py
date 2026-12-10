@@ -720,3 +720,16 @@ API_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
+# ------------------------------------------------------------------
+# GELİŞMİŞ PAS METRİKLERİ (ORTA, PROGRESİF PAS, BÖLGE GİRİŞLERİ)
+# ------------------------------------------------------------------
+# IFAB standart ceza sahası ölçüleri (105x68 m sahada x: 88.5..105.0 m, y: 13.84..54.16 m)
+PENALTY_BOX_LENGTH_M = 16.5
+PENALTY_BOX_WIDTH_M = 40.32
+# Hücum son üçte birinin başlangıç oranı (saha uzunluğunun son 1/3'ü -> 70.0 m)
+ADVANCED_FINAL_THIRD_START_RATIO = 2.0 / 3.0
+# Progresif pas eşiği: tamamlanmış pasın rakip kale merkezine olan mesafeyi
+# azaltma oranı (0.25 = en az %25 yaklaşma)
+PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO = 0.25
+
+

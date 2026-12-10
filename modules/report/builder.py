@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from config import config
+from modules.advanced_stats import compute_advanced_passing_stats
 
 _TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -185,6 +186,20 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
             "note": "Pres verisi üretilmemiş.",
         }
 
+    adv_raw = analytics.get("advanced_passing")
+    if isinstance(adv_raw, dict):
+        advanced_passing_payload = dict(adv_raw)
+        if isinstance(advanced_passing_payload.get("player_stats"), list):
+            advanced_passing_payload["player_stats"] = advanced_passing_payload["player_stats"][:30]
+    else:
+        computed_adv = compute_advanced_passing_stats(
+            passes_raw.get("events") or [],
+            is_calibrated=bool(analytics.get("is_calibrated", False)),
+        )
+        advanced_passing_payload = dict(computed_adv)
+        if isinstance(advanced_passing_payload.get("player_stats"), list):
+            advanced_passing_payload["player_stats"] = advanced_passing_payload["player_stats"][:30]
+
     cal_meta = _extract_calibration_meta(run_dir)
 
     manual_events_payload: Dict[str, Any] = {
@@ -239,6 +254,7 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
             "team_b_pct": possession.get("team_b_pct"),
         },
         "passes": passes_payload,
+        "advanced_passing": advanced_passing_payload,
         "pressing": pressing_payload,
         "team_shape": _compact_team_shape(analytics.get("team_shape") or {}),
         "xt_summary": _extract_xt_summary(run_dir),
