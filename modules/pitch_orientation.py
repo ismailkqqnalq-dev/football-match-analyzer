@@ -398,6 +398,125 @@ def filter_ball_outliers(
     )
 
 
+def detect_ball_direction_breaks(
+    ball_fids: np.ndarray,
+    ball_xs: np.ndarray,
+    ball_ys: np.ndarray,
+    ball_is_pred: Optional[np.ndarray],
+    nearest_dists: np.ndarray,
+    nearest_codes: np.ndarray,
+    valid_ctrl_mask: Optional[np.ndarray],
+    fps: float,
+    scale: float = 1.0,
+) -> List[Dict[str, Any]]:
+    """
+    Tek dokunuş (yön kırılması) adaylarını bulur: top bir oyuncunun yakınındayken
+    yönü belirgin kırılıyorsa o oyuncu topa dokunmuş sayılır. 5 kare sahiplik
+    yumuşatması bu kısa dokunuşları yutabildiği için ayrı ve opsiyonel bir kuraldır
+    (PASS_DIRECTION_BREAK_ENABLED).
+
+    Yön, apeks karesinin `PASS_DIRECTION_BREAK_WINDOW_SEC` öncesindeki ve sonrasındaki
+    GERÇEK (is_predicted=False) top tespitlerinden ölçülür; Kalman tahmini kareler yön
+    hesabına girmez (donmuş tahmin sahte yön üretir). Her dokunuş kümesinden (aynı
+    oyuncu, pencere içinde ardışık adaylar) top oyuncuya en yakın kare seçilir.
+
+    `nearest_dists` karedeki en yakın oyuncu mesafesi, `nearest_codes` o oyuncunun
+    kodudur (sahiplik mesafesi dışındaysa -1). Döndürür: apeks sırasına göre sözlük listesi
+    (row, angle_deg, speed_in, speed_out, dist, ball_detected_ratio, code).
+    """
+    n = len(ball_fids)
+    if n < 3:
+        return []
+    fps_safe = float(fps) if fps and fps > 0 else 25.0
+    max_dist = float(getattr(config, "PASS_DIRECTION_BREAK_MAX_DIST_M", 2.0)) * scale
+    min_angle = float(getattr(config, "PASS_DIRECTION_BREAK_MIN_ANGLE_DEG", 25.0))
+    min_speed = float(getattr(config, "PASS_DIRECTION_BREAK_MIN_BALL_SPEED_MPS", 2.5)) * scale
+    win_sec = float(getattr(config, "PASS_DIRECTION_BREAK_WINDOW_SEC", 0.2))
+    min_speed_change = float(getattr(config, "PASS_DIRECTION_BREAK_MIN_SPEED_CHANGE_RATIO", 0.0))
+    wf = max(1, int(round(win_sec * fps_safe)))
+
+    pred = (
+        np.asarray(ball_is_pred, dtype=bool)
+        if ball_is_pred is not None and len(ball_is_pred) == n
+        else np.zeros(n, dtype=bool)
+    )
+    real = np.flatnonzero(~pred)
+    if len(real) < 3:
+        return []
+    real_fids = ball_fids[real]
+
+    ok = ~pred & (nearest_codes >= 0) & np.isfinite(nearest_dists) & (nearest_dists <= max_dist)
+    if valid_ctrl_mask is not None and len(valid_ctrl_mask) == n:
+        ok &= valid_ctrl_mask
+    rows = np.flatnonzero(ok)
+    if len(rows) == 0:
+        return []
+
+    fid = ball_fids[rows].astype(np.int64)
+    # Önceki / sonraki gerçek tespit: pencere kadar uzakta, en çok 3 pencere ötede aranır
+    pos_b = np.searchsorted(real_fids, fid - wf, side="right") - 1
+    pos_a = np.searchsorted(real_fids, fid + wf, side="left")
+    has_b = pos_b >= 0
+    has_a = pos_a < len(real)
+    pos_b = np.clip(pos_b, 0, len(real) - 1)
+    pos_a = np.clip(pos_a, 0, len(real) - 1)
+    rb, ra = real[pos_b], real[pos_a]
+    has_b &= (fid - ball_fids[rb]) <= 3 * wf
+    has_a &= (ball_fids[ra] - fid) <= 3 * wf
+    good = has_b & has_a
+    if not good.any():
+        return []
+    rows, fid, rb, ra = rows[good], fid[good], rb[good], ra[good]
+
+    dt_in = np.maximum((fid - ball_fids[rb]).astype(np.float64) / fps_safe, 1.0 / fps_safe)
+    dt_out = np.maximum((ball_fids[ra] - fid).astype(np.float64) / fps_safe, 1.0 / fps_safe)
+    ix, iy = ball_xs[rows] - ball_xs[rb], ball_ys[rows] - ball_ys[rb]
+    ox, oy = ball_xs[ra] - ball_xs[rows], ball_ys[ra] - ball_ys[rows]
+    v_in = np.hypot(ix, iy) / dt_in
+    v_out = np.hypot(ox, oy) / dt_out
+    angle = np.degrees(np.arctan2(np.abs(ix * oy - iy * ox), ix * ox + iy * oy))
+    speed_change = np.abs(v_out - v_in) / np.maximum(np.maximum(v_in, v_out), 1e-9)
+
+    moving = (v_in >= min_speed) & (v_out >= min_speed)
+    hit = moving & (angle >= min_angle)
+    if min_speed_change > 0:
+        hit |= (np.maximum(v_in, v_out) >= min_speed) & (speed_change >= min_speed_change)
+    hit_idx = np.flatnonzero(hit)
+    if len(hit_idx) == 0:
+        return []
+
+    # Aynı oyuncunun pencere içindeki ardışık adaylarını tek dokunuşa indir (topa en yakın kare)
+    clusters: List[List[int]] = []
+    for k in hit_idx:
+        if (
+            clusters
+            and nearest_codes[rows[clusters[-1][-1]]] == nearest_codes[rows[k]]
+            and fid[k] - fid[clusters[-1][-1]] <= wf
+        ):
+            clusters[-1].append(int(k))
+        else:
+            clusters.append([int(k)])
+
+    touches: List[Dict[str, Any]] = []
+    for cl in clusters:
+        best = min(cl, key=lambda k: (float(nearest_dists[rows[k]]), -float(angle[k])))
+        row = int(rows[best])
+        lo = np.searchsorted(ball_fids, int(fid[best]) - wf, side="left")
+        hi = np.searchsorted(ball_fids, int(fid[best]) + wf, side="right")
+        real_in_win = int(np.count_nonzero(~pred[lo:hi]))
+        touches.append({
+            "row": row,
+            "frame_idx": int(ball_fids[row]),
+            "code": int(nearest_codes[row]),
+            "angle_deg": float(angle[best]),
+            "speed_in": float(v_in[best]) / scale,
+            "speed_out": float(v_out[best]) / scale,
+            "dist": float(nearest_dists[row]) / scale,
+            "ball_detected_ratio": round(real_in_win / float(2 * wf + 1), 3),
+        })
+    return touches
+
+
 def sandwich_spell_keep_indices(
     start_frames: List[int],
     end_frames: List[int],

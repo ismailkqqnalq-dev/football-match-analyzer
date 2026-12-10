@@ -639,6 +639,16 @@ PASS_MAX_GAP_SEC = 4.0
 PASS_MAX_SPEED_MPS = 42.0
 PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
+# Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
+# sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
+# VARSAYILAN KAPALI: Faz V etiketleri yapay zekâ etiketli; insan etiketiyle ölçülmeden açılmaz.
+# Ölçüm için `python utils/export_pass_candidates.py --run-dir ...` ile aday listesi üretilir.
+PASS_DIRECTION_BREAK_ENABLED = False
+PASS_DIRECTION_BREAK_MAX_DIST_M = 2.0           # Dokunuş anında top-oyuncu en çok bu kadar yakın (m)
+PASS_DIRECTION_BREAK_MIN_ANGLE_DEG = 25.0       # Gelen/giden top yönü arasındaki en az kırılma (derece)
+PASS_DIRECTION_BREAK_MIN_BALL_SPEED_MPS = 2.5   # Kırılmadan önce ve sonra topun en az hızı (m/sn)
+PASS_DIRECTION_BREAK_WINDOW_SEC = 0.2           # Yön, apeksin bu kadar önce/sonrasındaki gerçek tespitten ölçülür (fps'ten bağımsız)
+PASS_DIRECTION_BREAK_MIN_SPEED_CHANGE_RATIO = 0.0  # >0 ise hız değişimi (|v_out-v_in|/max) de dokunuş sayılır; 0 = yalnız yön
 HALFTIME_MIN_GAP_SEC = 60.0
 HALFTIME_MIN_FRAMES_FOR_SWAP = 60
 # Pres metrikleri (P4-2): top sahibine yaklasma mesafesi, sonuc penceresi, karsi pres ve PPDA bolgesi
