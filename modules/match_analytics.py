@@ -38,6 +38,7 @@ from modules.analytics_common import (
     _compact_bool_series,
     _encode_clean_strings,
 )
+from modules.duel_stats import compute_ground_duels as _compute_ground_duels_fn
 from modules.pitch_orientation import (
     compute_ball_kinematic_filter,
     compute_pixel_scale_px_per_m,
@@ -1873,6 +1874,32 @@ class MatchAnalyzer:
         return saved_paths
 
     # ----------------------------------------------------------------
+    def compute_ground_duels(
+        self,
+        timeline_df: Optional[pd.DataFrame],
+        pass_stats: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Takip verisinden yaklaşık yerden ikili mücadele istatistiklerini hesaplar."""
+        resolved_codes = None
+        resolved_list = None
+        spells = None
+        if self.is_calibrated and timeline_df is not None and not timeline_df.empty and not self.df.empty:
+            resolved_codes, resolved_list, _ = self._get_resolved_teams_and_halves(use_calibrated=True)
+            spells = self._extract_spells(timeline_df)
+            if pass_stats is None:
+                pass_stats = self.detect_passes(timeline_df)
+        return _compute_ground_duels_fn(
+            df=self.df,
+            timeline_df=timeline_df,
+            fps=self.fps,
+            is_calibrated=self.is_calibrated,
+            spells=spells,
+            pass_stats=pass_stats,
+            resolved_team_codes=resolved_codes,
+            resolved_team_list=resolved_list,
+        )
+
+    # ----------------------------------------------------------------
     def export_all(
         self,
         output_dir: Optional[str] = None,
@@ -1894,6 +1921,7 @@ class MatchAnalyzer:
             pass_stats.get("events") or [],
             is_calibrated=self.is_calibrated,
         )
+        ground_duels_stats = self.compute_ground_duels(timeline_df, pass_stats=pass_stats)
 
         if not self.is_calibrated and not self.allow_pixel_fallback:
             heatmaps: Dict[str, Any] = {"status": "requires_calibration"}
@@ -1919,6 +1947,7 @@ class MatchAnalyzer:
             "passes": pass_stats,
             "advanced_passing": advanced_passing,
             "pressing": pressing_stats,
+            "ground_duels": ground_duels_stats,
             "team_shape": team_shape,
             "heatmaps": heatmaps,
             "calibration_notice": cal_notice,
