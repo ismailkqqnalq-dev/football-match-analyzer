@@ -50,7 +50,8 @@ def _percentile(vals: np.ndarray, q: float) -> Optional[float]:
     return None if vals.size == 0 else round(float(np.percentile(vals, q)), 4)
 
 
-def evaluate(log_df: pd.DataFrame, labels_df: pd.DataFrame) -> Dict[str, Any]:
+def evaluate(log_df: pd.DataFrame, labels_df: pd.DataFrame, frame_step: int = 1) -> Dict[str, Any]:
+    step = max(1, int(frame_step))
     landmarks = label_landmarks_meters()
     missing_cols = [c for c in ("frame_idx", "source", *H_COLS) if c not in log_df.columns]
     if missing_cols:
@@ -68,7 +69,7 @@ def evaluate(log_df: pd.DataFrame, labels_df: pd.DataFrame) -> Dict[str, Any]:
     labeled_frames = sorted(int(f) for f in labels_df["frame_idx"].unique())
     for f in labeled_frames:
         rows = labels_df[(labels_df["frame_idx"] == f) & labels_df["landmark_name"].isin(landmarks)]
-        rec = log_by_frame.get(f)
+        rec = log_by_frame.get(f // step) if (f % step == 0) else None
         h = None
         source = None
         if rec is not None:
@@ -158,13 +159,14 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Kalibrasyon isabeti ölçümü (A2-6)")
     p.add_argument("--log", required=True, help="homography_log.csv yolu")
     p.add_argument("--labels", required=True, help="labels.csv yolu")
+    p.add_argument("--frame-step", type=int, default=1, help="Pipeline --frame-step adımı (varsayılan: 1)")
     p.add_argument("--json-out", default=None, help="JSON sonuç yolu (varsayılan: log'un yanında)")
     return p.parse_args(argv)
 
 
 def main(argv=None) -> Dict[str, Any]:
     args = parse_args(argv)
-    res = evaluate(pd.read_csv(args.log), pd.read_csv(args.labels))
+    res = evaluate(pd.read_csv(args.log), pd.read_csv(args.labels), frame_step=args.frame_step)
     print(format_summary_tr(res))
     out = args.json_out or os.path.join(
         os.path.dirname(os.path.abspath(args.log)), "homography_eval.json"

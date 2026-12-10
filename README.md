@@ -135,6 +135,7 @@ Sayfada birden çok video varsa ilki alınır. Sayfada indirilebilir video yoksa
 - `--embedding-stride N`: DeepSORT modunda görünüm embedding çıkarma aralığı (`1` = her kare, `>1` = ara karelerde hızlı IoU eşleştirme).
 - `--batch-size N`: YOLO çıkarımı için batch boyutu (varsayılan: CUDA aktifse `8`, CPU'da `1`; CUDA OOM durumunda otomatik yarıya bölerek kurtarır).
 - `--max-frames N`: Hızlı test/önizleme için yalnızca ilk `N` kareyi işler.
+- `--frame-step N`: Her `N` kareden yalnızca birini işler ve tüm zaman/hız hesaplarını etkin FPS (`kaynak_fps / N`) ile yürütür (varsayılan: `1`; ör. 50 fps videoda `2` ile ~2 kat hız).
 - `--no-analytics`: Video bitiminde Adım 7 taktik analiz ve ısı haritası üretimini atlar.
 - `--no-ml`: Video bitiminde Adım 8 taktik ve scouting ML analizini (`xP`/`xT`, rol kümeleme, tempo/anomali) atlar.
 
