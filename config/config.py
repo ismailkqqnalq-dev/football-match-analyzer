@@ -733,3 +733,21 @@ ADVANCED_FINAL_THIRD_START_RATIO = 2.0 / 3.0
 PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO = 0.25
 
 
+# ------------------------------------------------------------------
+# YERDEN İKİLİ MÜCADELE (GROUND DUEL — YAKLAŞIK) EŞİKLERİ
+# ------------------------------------------------------------------
+# Top sahibine (veya kontrol altındaki topa) bu mesafeden (metre) yakınlaşan rakip
+# mücadele adayı olur. 2D homografi hatası + oyuncu erişimi için 2,0 m (pres 3,0 m'den dar).
+GROUND_DUEL_RADIUS_M = 2.0
+# Rakip yakınlığının gerçek bir mücadele sayılması için gereken en az aktif süre (sn).
+GROUND_DUEL_MIN_DURATION_SEC = 0.20
+# Aynı oyuncu çifti arasındaki kısa kopmaları tek mücadelede birleştirme toleransı (sn).
+GROUND_DUEL_MERGE_GAP_SEC = 0.50
+# Yakınlık bitince (veya uzun mücadelede pencere dolunca) kazananı belirleme penceresi (sn).
+GROUND_DUEL_OUTCOME_WINDOW_SEC = 2.5
+# Sahiplik periyodu içinde kontrolsüz boşluk bu süreyi (sn) aşarsa periyot bölünür.
+GROUND_DUEL_SPELL_MAX_GAP_SEC = 0.50
+# Yakınlık sonrası pas olmadan topu koruma sayılması için gereken en az kontrol süresi (sn).
+GROUND_DUEL_MIN_RETAIN_SEC = 0.16
+
+

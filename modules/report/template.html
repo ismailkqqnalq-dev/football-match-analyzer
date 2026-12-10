@@ -688,6 +688,16 @@
         </div>
         <div id="advanced-passing-coverage" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
       </div>
+      <div id="summary-duels-block" style="display:none; margin-top:14px;">
+        <h3>Yerden İkili Mücadele (Yaklaşık)</h3>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Takım</th><th>İkili Mücadele</th><th>Kazanılan</th><th>Kazanma %</th></tr></thead>
+            <tbody id="summary-duels-tbody"></tbody>
+          </table>
+        </div>
+        <div id="summary-duels-note" class="note-box" style="display:none;"></div>
+      </div>
       <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
         <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
         <div id="manual-summary-rows"></div>
@@ -1420,6 +1430,33 @@
       });
       if (advData.coverage && advData.coverage.note) {
         advCov.textContent = "Kapsam: " + advData.coverage.note;
+      }
+    }
+  }
+
+  const duelsData = DATA.ground_duels || null;
+  if (duelsData && duelsData.status === "ok" && duelsData.team_stats) {
+    const dBlock = document.getElementById("summary-duels-block");
+    const dBody = document.getElementById("summary-duels-tbody");
+    if (dBlock && dBody) {
+      dBlock.style.display = "block";
+      ["Team A", "Team B"].forEach(function (tkey) {
+        const st = duelsData.team_stats[tkey] || {};
+        const pctTxt = isValidVal(st.win_pct) ? ("%" + Number(st.win_pct).toFixed(1)) : '<span class="na-txt">veri yok</span>';
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+          "<td><strong>" + (TEAM_NAMES[tkey] || tkey) + "</strong></td>" +
+          "<td>" + fmtMetric(st.duels, "", 0) + "</td>" +
+          "<td>" + fmtMetric(st.duels_won, "", 0) + "</td>" +
+          "<td>" + pctTxt + "</td>";
+        dBody.appendChild(tr);
+      });
+      if (duelsData.note) {
+        const dNote = document.getElementById("summary-duels-note");
+        if (dNote) {
+          dNote.style.display = "block";
+          dNote.textContent = duelsData.note;
+        }
       }
     }
   }

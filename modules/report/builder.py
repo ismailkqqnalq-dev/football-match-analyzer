@@ -200,6 +200,23 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
         if isinstance(advanced_passing_payload.get("player_stats"), list):
             advanced_passing_payload["player_stats"] = advanced_passing_payload["player_stats"][:30]
 
+    duels_raw = analytics.get("ground_duels")
+    if isinstance(duels_raw, dict):
+        ground_duels_payload = {
+            "status": duels_raw.get("status"),
+            "note": duels_raw.get("note"),
+            "track_id_note": duels_raw.get("track_id_note"),
+            "total_duels": duels_raw.get("total_duels"),
+            "resolved_duels": duels_raw.get("resolved_duels"),
+            "uncertain_duels": duels_raw.get("uncertain_duels"),
+            "team_stats": duels_raw.get("team_stats") or {},
+        }
+    else:
+        ground_duels_payload = {
+            "status": "not_available",
+            "note": "İkili mücadele verisi üretilmemiş.",
+        }
+
     cal_meta = _extract_calibration_meta(run_dir)
 
     manual_events_payload: Dict[str, Any] = {
@@ -256,6 +273,7 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
         "passes": passes_payload,
         "advanced_passing": advanced_passing_payload,
         "pressing": pressing_payload,
+        "ground_duels": ground_duels_payload,
         "team_shape": _compact_team_shape(analytics.get("team_shape") or {}),
         "xt_summary": _extract_xt_summary(run_dir),
         "manual_events": manual_events_payload,
