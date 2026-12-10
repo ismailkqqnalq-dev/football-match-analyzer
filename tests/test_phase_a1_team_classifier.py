@@ -464,3 +464,113 @@ def test_r4_white_vs_black_under_035_shadow(monkeypatch):
     assert len(white_teams) == 1
     assert len(black_teams) == 1
     assert white_teams != black_teams
+
+
+# ----------------------------------------------------------------------
+# Performans iyileştirmesi (kilit yenileme maliyeti) davranış-eşdeğerlik testleri
+# ----------------------------------------------------------------------
+def _reference_separate_jersey_foreground(pixels_cs, pixels_bgr, crop_h=30, crop_w=30):
+    """Hızlandırma ÖNCESİ `_separate_jersey_foreground` (np.unique(axis=0) + yayınlamalı mesafe + .mean)."""
+    n_pix = len(pixels_cs)
+    if n_pix < 9:
+        return pixels_cs, pixels_bgr
+    uniq_cnt = len(np.unique(pixels_cs.astype(np.int32), axis=0))
+    if uniq_cnt < 2:
+        return pixels_cs, pixels_bgr
+    k_px = 3 if uniq_cnt >= 3 else 2
+    idx_grid = np.arange(n_pix, dtype=np.int32).reshape(crop_h, crop_w)
+    c_h = min(3, max(1, crop_h // 4))
+    c_w = min(3, max(1, crop_w // 4))
+    corner_idx = np.concatenate([
+        idx_grid[:c_h, :c_w].ravel(), idx_grid[:c_h, -c_w:].ravel(),
+        idx_grid[-c_h:, :c_w].ravel(), idx_grid[-c_h:, -c_w:].ravel(),
+    ])
+    centers = np.empty((k_px, 3), dtype=np.float32)
+    centers[0] = np.median(pixels_cs[corner_idx], axis=0)
+    d_min = np.sum((pixels_cs - centers[0]) ** 2, axis=1)
+    centers[1] = pixels_cs[int(np.argmax(d_min))]
+    if k_px == 3:
+        d1 = np.sum((pixels_cs - centers[1]) ** 2, axis=1)
+        d_min = np.minimum(d_min, d1)
+        centers[2] = pixels_cs[int(np.argmax(d_min))]
+    labels = np.zeros(n_pix, dtype=np.int32)
+    for _ in range(6):
+        dists = np.sum((pixels_cs[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+        new_labels = np.argmin(dists, axis=1)
+        if np.array_equal(new_labels, labels):
+            break
+        labels = new_labels
+        for c_i in range(k_px):
+            cm = labels == c_i
+            if cm.any():
+                centers[c_i] = pixels_cs[cm].mean(axis=0)
+    corner_counts = np.bincount(labels[corner_idx], minlength=k_px)
+    bg_primary = int(np.argmax(corner_counts))
+    bg_mask = labels == bg_primary
+    if k_px == 3:
+        for c_i in range(k_px):
+            if c_i != bg_primary and corner_counts[c_i] >= 0.30 * len(corner_idx):
+                cand_bg = bg_mask | (labels == c_i)
+                if int((~cand_bg).sum()) >= max(30, int(0.15 * n_pix)):
+                    bg_mask = cand_bg
+    fg_mask = ~bg_mask
+    if int(fg_mask.sum()) < max(25, int(0.08 * n_pix)):
+        return pixels_cs, pixels_bgr
+    fg_cs = pixels_cs[fg_mask]
+    fg_bgr = pixels_bgr[fg_mask]
+    c_med_bgr = np.median(pixels_bgr[corner_idx], axis=0)
+    if (c_med_bgr[1] > c_med_bgr[2] + 15.0) and (c_med_bgr[1] > c_med_bgr[0] + 15.0):
+        green_fg = (fg_bgr[:, 1] > fg_bgr[:, 2] + 20.0) & (fg_bgr[:, 1] > fg_bgr[:, 0] + 20.0)
+        non_green = ~green_fg
+        if int(non_green.sum()) >= max(20, int(0.25 * len(fg_bgr))):
+            fg_cs = fg_cs[non_green]
+            fg_bgr = fg_bgr[non_green]
+    return fg_cs, fg_bgr
+
+
+def test_perf_separate_foreground_matches_reference_on_random_and_structured_crops():
+    rng = np.random.default_rng(7)
+    crops = []
+    for _ in range(40):  # gürültülü rastgele kırpılar
+        crops.append(rng.integers(0, 256, size=(30, 30, 3), dtype=np.uint8))
+    for bg, fg1, fg2 in [((30, 160, 40), (0, 0, 220), (240, 240, 240)), ((60, 60, 60), (200, 40, 40), (20, 220, 220))]:
+        crop = np.empty((30, 30, 3), dtype=np.uint8)
+        crop[:] = bg
+        crop[6:24, 6:15] = fg1
+        crop[6:24, 15:24] = fg2
+        crops.append(crop)
+    crops.append(np.full((30, 30, 3), 120, dtype=np.uint8))  # tek renk -> erken dönüş
+
+    for crop in crops:
+        lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+        bgr = crop.reshape(-1, 3).astype(np.float32)
+        for cs in (lab, bgr):
+            got = TeamClassifier._separate_jersey_foreground(cs, bgr, 30, 30)
+            ref = _reference_separate_jersey_foreground(cs, bgr, 30, 30)
+            assert np.array_equal(got[0], ref[0])
+            assert np.array_equal(got[1], ref[1])
+
+
+def test_perf_count_unique_colors_matches_np_unique_and_handles_out_of_range():
+    from modules.team_classifier import _count_unique_colors
+
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        px = rng.integers(0, 256, size=(900, 3)).astype(np.float32)
+        px[: rng.integers(0, 800)] = px[0]  # tekrarlı satırlar
+        assert _count_unique_colors(px) == len(np.unique(px.astype(np.int32), axis=0))
+    # [0,255] dışı değerler eski (np.unique axis=0) yoluna düşmeli
+    odd = np.array([[300, 0, 0], [300, 0, 0], [-5, 1, 1]], dtype=np.float32)
+    assert _count_unique_colors(odd) == 2
+
+
+def test_perf_predict_cluster_matches_kmeans_predict(monkeypatch):
+    from sklearn.cluster import KMeans
+
+    rng = np.random.default_rng(11)
+    data = np.vstack([rng.normal(0.2, 0.05, (30, 60)), rng.normal(0.6, 0.05, (30, 60))])
+    clf = TeamClassifier(n_clusters=2)
+    clf.kmeans = KMeans(n_clusters=2, n_init=3, random_state=0).fit(data)
+    probes = rng.normal(0.4, 0.2, (200, 60))
+    for x in probes:
+        assert clf._predict_cluster(x) == int(clf.kmeans.predict([x])[0])
