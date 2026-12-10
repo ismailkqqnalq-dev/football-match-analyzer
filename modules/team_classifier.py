@@ -33,6 +33,7 @@ GENEL STRATEJİ (Faz A1):
        hiçbir zaman değiştirilmez.
 """
 
+import functools
 import itertools
 import os
 import sys
@@ -45,6 +46,37 @@ from sklearn.cluster import KMeans
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
+
+
+
+@functools.lru_cache(maxsize=8)
+def _corner_indices(crop_h: int, crop_w: int) -> np.ndarray:
+    """Kırpının dört köşe bloğunun düz piksel indeksleri (boyuta göre önbelleklenir)."""
+    n_pix = crop_h * crop_w
+    idx_grid = np.arange(n_pix, dtype=np.int32).reshape(crop_h, crop_w)
+    c_h = min(3, max(1, crop_h // 4))
+    c_w = min(3, max(1, crop_w // 4))
+    corner_idx = np.concatenate([
+        idx_grid[:c_h, :c_w].ravel(),
+        idx_grid[:c_h, -c_w:].ravel(),
+        idx_grid[-c_h:, :c_w].ravel(),
+        idx_grid[-c_h:, -c_w:].ravel(),
+    ])
+    corner_idx.setflags(write=False)
+    return corner_idx
+
+
+def _count_unique_colors(pixels_cs: np.ndarray) -> int:
+    """
+    Benzersiz (tamsayıya yuvarlanmış) piksel sayısı. [0, 255] aralığındaki 3 kanalı tek
+    bir int32 anahtarda paketleyip 1B sıralar (`np.unique(axis=0)`'dan ~25x hızlı,
+    sonuç aynıdır); aralık dışı değer varsa eski yola düşer.
+    """
+    q = pixels_cs.astype(np.int32)
+    if q.min() < 0 or q.max() > 255:
+        return len(np.unique(q, axis=0))
+    keys = (q[:, 0] << 16) | (q[:, 1] << 8) | q[:, 2]
+    return int(np.unique(keys).size)
 
 
 class TeamClassifier:
@@ -128,21 +160,13 @@ class TeamClassifier:
         if n_pix < 9:
             return pixels_cs, pixels_bgr
 
-        uniq_cnt = len(np.unique(pixels_cs.astype(np.int32), axis=0))
+        uniq_cnt = _count_unique_colors(pixels_cs)
         if uniq_cnt < 2:
             return pixels_cs, pixels_bgr
 
         k_px = 3 if uniq_cnt >= 3 else 2
 
-        idx_grid = np.arange(n_pix, dtype=np.int32).reshape(crop_h, crop_w)
-        c_h = min(3, max(1, crop_h // 4))
-        c_w = min(3, max(1, crop_w // 4))
-        corner_idx = np.concatenate([
-            idx_grid[:c_h, :c_w].ravel(),
-            idx_grid[:c_h, -c_w:].ravel(),
-            idx_grid[-c_h:, :c_w].ravel(),
-            idx_grid[-c_h:, -c_w:].ravel(),
-        ])
+        corner_idx = _corner_indices(crop_h, crop_w)
 
         # Deterministik en-uzak-nokta başlatma (köşe medyanından başlayarak)
         centers = np.empty((k_px, 3), dtype=np.float32)
@@ -154,17 +178,28 @@ class TeamClassifier:
             d_min = np.minimum(d_min, d1)
             centers[2] = pixels_cs[int(np.argmax(d_min))]
 
+        # Kanal bazlı (3, n) görünüm: (n, k, 3) yayınlama (broadcast) geçicisi yerine
+        # her merkez için ((d0²+d1²)+d2²) toplamı; eski np.sum(axis=2) ile aynı sırada.
+        ch0, ch1, ch2 = (np.ascontiguousarray(pixels_cs[:, c]) for c in range(3))
+        dists = np.empty((k_px, n_pix), dtype=np.float32)
+
         labels = np.zeros(n_pix, dtype=np.int32)
         for _ in range(6):
-            dists = np.sum((pixels_cs[:, None, :] - centers[None, :, :]) ** 2, axis=2)
-            new_labels = np.argmin(dists, axis=1)
+            for c_i in range(k_px):
+                d0 = ch0 - centers[c_i, 0]
+                d1 = ch1 - centers[c_i, 1]
+                d2 = ch2 - centers[c_i, 2]
+                dists[c_i] = d0 * d0 + d1 * d1 + d2 * d2
+            new_labels = np.argmin(dists, axis=0)
             if np.array_equal(new_labels, labels):
                 break
             labels = new_labels
             for c_i in range(k_px):
                 cm = labels == c_i
-                if cm.any():
-                    centers[c_i] = pixels_cs[cm].mean(axis=0)
+                cnt = int(np.count_nonzero(cm))
+                if cnt:
+                    # np.mean'in yaptığı işlemin aynısı (float32 toplam / adet), sarmalayıcı yükü olmadan
+                    centers[c_i] = np.add.reduce(pixels_cs[cm], axis=0) / cnt
 
         corner_labels = labels[corner_idx]
         corner_counts = np.bincount(corner_labels, minlength=k_px)
@@ -350,6 +385,16 @@ class TeamClassifier:
         if not history:
             return None
         return np.mean(history, axis=0).astype(np.float64)
+
+    # ----------------------------------------------------------------
+    def _predict_cluster(self, feat: np.ndarray) -> int:
+        """
+        Tek örnek için en yakın küme merkezinin indeksi. `KMeans.predict([x])` ile
+        aynı kararı verir; ancak her çağrıdaki sklearn girdi doğrulama yükü
+        (~0.1 ms/çağrı, karede onlarca kez) olmadan.
+        """
+        diff = self.kmeans.cluster_centers_ - np.asarray(feat, dtype=np.float64)
+        return int(np.argmin(np.einsum("ij,ij->i", diff, diff)))
 
     # ----------------------------------------------------------------
     def _try_fit_kmeans(self):
@@ -634,7 +679,7 @@ class TeamClassifier:
                         self._samples_since_fit += 1
                         feat = color.astype(np.float64)
                         if feat.shape[0] == self.kmeans.cluster_centers_.shape[1]:
-                            pred_cluster = int(self.kmeans.predict([feat])[0])
+                            pred_cluster = self._predict_cluster(feat)
                             pred_label = self.cluster_role_map[pred_cluster]
                             self._record_vote_and_maybe_update(track_id, pred_label)
                             self._maybe_refit_kmeans()
@@ -656,7 +701,7 @@ class TeamClassifier:
             elif self.is_fitted:
                 avg_color = self._get_average_color(track_id)
                 if avg_color is not None:
-                    predicted_cluster = int(self.kmeans.predict([avg_color])[0])
+                    predicted_cluster = self._predict_cluster(avg_color)
                     label = self.cluster_role_map[predicted_cluster]
                     det["team"] = label
                     history = self.color_history.get(track_id)
@@ -729,7 +774,7 @@ class TeamClassifier:
                 if track_id not in team_map:
                     avg_color = self._get_average_color(track_id)
                     if avg_color is not None:
-                        predicted_cluster = int(self.kmeans.predict([avg_color])[0])
+                        predicted_cluster = self._predict_cluster(avg_color)
                         team_map[track_id] = self.cluster_role_map[predicted_cluster]
         return team_map
 
