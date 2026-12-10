@@ -352,3 +352,211 @@ def test_html_report_renders_ground_duels_and_stays_compatible_with_legacy_summa
     legacy_html = open(legacy_html_path, "r", encoding="utf-8").read()
     legacy_embedded = _extract_report_json(legacy_html)
     assert legacy_embedded["ground_duels"]["status"] == "not_available"
+
+
+def test_ground_duels_rejects_tangential_flyby_opponent():
+    """
+    Yanından teğet geçen rakip (yüksek teğet hız + kısa yakınlık + top sahibinde etki yok)
+    yakınlık yarıçapına (<= 2,0 m) girse bile yerden ikili mücadele sayılmamalıdır.
+    """
+    fps = 25.0
+    rows = []
+    # Top sahibi A1 sabit hızla sağa (+x) 4,0 m/sn ilerliyor (etkilenmeden devam ediyor).
+    # Rakip B1, y ekseninde 6,0 m/sn hızla A1'in 0,8 m yanından dik/teğet geçip gidiyor.
+    for f in range(60):
+        t = f / fps
+        a1_x = 30.0 + 4.0 * t
+        a1_y = 34.0
+        # f=25 (t=1.0s) anında B1, A1 ile aynı x konumunda ve y=34.8 (0,8 m yanından) geçer
+        b1_x = 34.0 + 4.0 * (t - 1.0) * 0.1
+        b1_y = 34.8 + 6.0 * (t - 1.0)
+        rows.append(_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps))
+        rows.append(_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps))
+        rows.append(_row(f, "A1", "player", "Team A", a1_x, a1_y, fps))
+        rows.append(_row(f, "B1", "player", "Team B", b1_x, b1_y, fps))
+        rows.append(_row(f, "ball", "ball", None, a1_x, a1_y, fps))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    res = analyzer.compute_ground_duels(tl, pass_stats=ps)
+
+    assert res["status"] == "ok"
+    assert res["bbox_available"] is False
+    assert res["total_duels"] == 0
+
+
+def test_ground_duels_accepts_closing_and_slowing_challenger_with_carrier_impact():
+    """
+    Yaklaşıp temas mesafesinde yavaşlayan ve top sahibini belirgin biçimde yavaşlatan rakip
+    yerden ikili mücadele olarak sayılmalı; olay kaydında kinematik özellikler yer almalıdır.
+    """
+    fps = 25.0
+    rows = []
+    # f=0..24: A1 5,0 m/sn ile +x yönünde sürüyor; B1 karşıdan gelip 1,0 m'ye kadar kapanıyor.
+    # f=25..44 (0,80 sn): B1, A1'in önünde durup temas mesafesinde (~0,8 m) kalıyor;
+    #                     A1'in hızı 5,0 m/sn'den ~0,5 m/sn'ye düşüyor.
+    # f=45..70: A1 topu koruyup uzaklaşıyor.
+    a1_x = 30.0
+    b1_x = 42.0
+    for f in range(75):
+        if f < 25:
+            a1_x += 5.0 / fps
+            b1_x -= 4.0 / fps
+        elif f <= 44:
+            a1_x += 0.5 / fps
+            b1_x = a1_x + 0.8
+        else:
+            a1_x += 2.5 / fps
+            b1_x = a1_x + 4.0
+
+        rows.append(_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps))
+        rows.append(_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps))
+        rows.append(_row(f, "A1", "player", "Team A", a1_x, 34.0, fps))
+        rows.append(_row(f, "B1", "player", "Team B", b1_x, 34.0, fps))
+        rows.append(_row(f, "ball", "ball", None, a1_x, 34.0, fps))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    res = analyzer.compute_ground_duels(tl, pass_stats=ps)
+
+    assert res["status"] == "ok"
+    assert res["total_duels"] == 1
+    ev = res["events"][0]
+    assert ev["carrier_track_id"] == "A1"
+    assert ev["challenger_track_id"] == "B1"
+    assert ev["outcome"] == "carrier_won"
+    assert ev["closing_speed_mps"] >= 1.5
+    assert ev["tangential_speed_mps"] <= 0.5
+    assert ev["carrier_speed_drop_mps"] >= 2.0
+    assert "speed_drop" in ev["impact_signals"]
+    assert ev["bbox_max_iou"] is None
+
+
+def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_path):
+    """
+    utils/export_duel_candidates.py --evaluate modunun precision/recall/F1 hesabı,
+    etiketsiz satırları atlaması ve eşik önerisi üretmesi doğrulanır.
+    """
+    from utils.export_duel_candidates import (
+        CSV_COLUMNS,
+        evaluate_labeled_candidates,
+        main as export_main,
+        select_candidates_with_cap,
+    )
+
+    labeled_rows = [
+        # TP (2 adet)
+        {
+            "candidate_id": 1, "time_mmss": "01:00", "start_sec": 60.0, "end_sec": 60.9,
+            "carrier_team": "Team A", "carrier_track_id": "10",
+            "challenger_team": "Team B", "challenger_track_id": "20",
+            "min_dist_m": 0.65, "duration_sec": 0.90, "closing_speed_mps": 2.4,
+            "tangential_speed_mps": 0.8, "carrier_speed_drop": 2.5,
+            "system_decision": "duel", "system_outcome": "challenger_won",
+            "human_label": "duel", "human_note": "",
+        },
+        {
+            "candidate_id": 2, "time_mmss": "02:00", "start_sec": 120.0, "end_sec": 120.7,
+            "carrier_team": "Team B", "carrier_track_id": "21",
+            "challenger_team": "Team A", "challenger_track_id": "11",
+            "min_dist_m": 0.80, "duration_sec": 0.70, "closing_speed_mps": 1.9,
+            "tangential_speed_mps": 1.0, "carrier_speed_drop": 1.8,
+            "system_decision": "duel", "system_outcome": "carrier_won",
+            "human_label": "evet", "human_note": "",
+        },
+        # FP (1 adet)
+        {
+            "candidate_id": 3, "time_mmss": "03:00", "start_sec": 180.0, "end_sec": 180.5,
+            "carrier_team": "Team A", "carrier_track_id": "12",
+            "challenger_team": "Team B", "challenger_track_id": "22",
+            "min_dist_m": 1.75, "duration_sec": 0.45, "closing_speed_mps": 0.9,
+            "tangential_speed_mps": 2.2, "carrier_speed_drop": 0.2,
+            "system_decision": "duel", "system_outcome": "carrier_won",
+            "human_label": "not_duel", "human_note": "yanindan gecme",
+        },
+        # FN (1 adet)
+        {
+            "candidate_id": 4, "time_mmss": "04:00", "start_sec": 240.0, "end_sec": 240.35,
+            "carrier_team": "Team B", "carrier_track_id": "23",
+            "challenger_team": "Team A", "challenger_track_id": "13",
+            "min_dist_m": 0.70, "duration_sec": 0.35, "closing_speed_mps": 2.1,
+            "tangential_speed_mps": 0.9, "carrier_speed_drop": 1.6,
+            "system_decision": "not_duel", "system_outcome": "challenger_won",
+            "human_label": "duel", "human_note": "kisa sert mudahale",
+        },
+        # TN (2 adet)
+        {
+            "candidate_id": 5, "time_mmss": "05:00", "start_sec": 300.0, "end_sec": 300.2,
+            "carrier_team": "Team A", "carrier_track_id": "14",
+            "challenger_team": "Team B", "challenger_track_id": "24",
+            "min_dist_m": 1.90, "duration_sec": 0.20, "closing_speed_mps": 0.3,
+            "tangential_speed_mps": 3.1, "carrier_speed_drop": 0.0,
+            "system_decision": "not_duel", "system_outcome": "carrier_won",
+            "human_label": "0", "human_note": "",
+        },
+        {
+            "candidate_id": 6, "time_mmss": "06:00", "start_sec": 360.0, "end_sec": 360.16,
+            "carrier_team": "Team B", "carrier_track_id": "25",
+            "challenger_team": "Team A", "challenger_track_id": "15",
+            "min_dist_m": 2.20, "duration_sec": 0.16, "closing_speed_mps": 0.5,
+            "tangential_speed_mps": 2.9, "carrier_speed_drop": 0.1,
+            "system_decision": "not_duel", "system_outcome": "carrier_won",
+            "human_label": "hayir", "human_note": "",
+        },
+        # Etiketsiz satır (atlanmalı)
+        {
+            "candidate_id": 7, "time_mmss": "07:00", "start_sec": 420.0, "end_sec": 420.2,
+            "carrier_team": "Team A", "carrier_track_id": "16",
+            "challenger_team": "Team B", "challenger_track_id": "26",
+            "min_dist_m": 1.50, "duration_sec": 0.20, "closing_speed_mps": 1.0,
+            "tangential_speed_mps": 1.5, "carrier_speed_drop": 0.5,
+            "system_decision": "not_duel", "system_outcome": "uncertain",
+            "human_label": "", "human_note": "",
+        },
+    ]
+
+    csv_path = tmp_path / "labeled_duels.csv"
+    df_lab = pd.DataFrame(labeled_rows, columns=CSV_COLUMNS)
+    df_lab.to_csv(csv_path, index=False)
+
+    res = evaluate_labeled_candidates(df_lab)
+    assert res["status"] == "ok"
+    assert res["total_rows"] == 7
+    assert res["labeled_rows"] == 6
+    assert res["unlabeled_rows"] == 1
+
+    cm = res["current_metrics"]
+    assert cm["tp"] == 2
+    assert cm["fp"] == 1
+    assert cm["fn"] == 1
+    assert cm["tn"] == 2
+    assert cm["precision"] == pytest.approx(2.0 / 3.0, abs=1e-4)
+    assert cm["recall"] == pytest.approx(2.0 / 3.0, abs=1e-4)
+    assert cm["f1"] == pytest.approx(2.0 / 3.0, abs=1e-4)
+
+    # Eşik önerisi hem CLI hem fonksiyon üzerinden üretilmeli ve en az mevcut F1 kadar iyi olmalı
+    sugg = res["threshold_suggestions"]
+    assert sugg is not None
+    assert sugg["projected_metrics"]["f1"] >= cm["f1"]
+
+    json_out = tmp_path / "eval_out.json"
+    cli_res = export_main(["--evaluate", str(csv_path), "--json-out", str(json_out)])
+    assert json_out.is_file()
+    assert cli_res["current_metrics"]["tp"] == 2
+
+    # Sınırda seçim tavanı (max_candidates): tüm duel satırları korunmalı, en sınırda not_duel seçilmeli
+    mock_cands = [
+        {"start_time_sec": 10.0, "end_time_sec": 11.0, "carrier_track_id": "1", "challenger_track_id": "2",
+         "system_decision": "duel", "borderline_score": 1.0, "min_distance_m": 0.5, "duration_sec": 1.0},
+        {"start_time_sec": 20.0, "end_time_sec": 20.2, "carrier_track_id": "1", "challenger_track_id": "3",
+         "system_decision": "not_duel", "borderline_score": 0.40, "min_distance_m": 2.3, "duration_sec": 0.2},
+        {"start_time_sec": 30.0, "end_time_sec": 30.3, "carrier_track_id": "1", "challenger_track_id": "4",
+         "system_decision": "not_duel", "borderline_score": 0.92, "min_distance_m": 1.1, "duration_sec": 0.3},
+    ]
+    sel, meta = select_candidates_with_cap(mock_cands, max_candidates=2)
+    assert meta["capped"] is True
+    assert len(sel) == 2
+    assert [c["challenger_track_id"] for c in sel] == ["2", "4"]
+

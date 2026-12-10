@@ -750,7 +750,8 @@ PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO = 0.25
 # mücadele adayı olur. 2D homografi hatası + oyuncu erişimi için 2,0 m (pres 3,0 m'den dar).
 GROUND_DUEL_RADIUS_M = 2.0
 # Rakip yakınlığının gerçek bir mücadele sayılması için gereken en az aktif süre (sn).
-GROUND_DUEL_MIN_DURATION_SEC = 0.20
+# 0,20 sn kısa yanından geçmeleri (fly-by) yakaladığı için 0,40 sn'ye yükseltildi.
+GROUND_DUEL_MIN_DURATION_SEC = 0.40
 # Aynı oyuncu çifti arasındaki kısa kopmaları tek mücadelede birleştirme toleransı (sn).
 GROUND_DUEL_MERGE_GAP_SEC = 0.50
 # Yakınlık bitince (veya uzun mücadelede pencere dolunca) kazananı belirleme penceresi (sn).
@@ -759,5 +760,47 @@ GROUND_DUEL_OUTCOME_WINDOW_SEC = 2.5
 GROUND_DUEL_SPELL_MAX_GAP_SEC = 0.50
 # Yakınlık sonrası pas olmadan topu koruma sayılması için gereken en az kontrol süresi (sn).
 GROUND_DUEL_MIN_RETAIN_SEC = 0.16
+
+# Niyet (kapanma / teğet hız) ve etki (hız düşüşü / yön değişimi / top ayrılması / bbox) eşikleri
+# Konum yumuşatma penceresi (sn); en az SPEED_SMOOTHING_WINDOW_FRAMES kadar kare kullanılır.
+GROUND_DUEL_SMOOTH_WINDOW_SEC = 0.16
+# Hız vektörü sonlu fark yarı-adımı (sn) ve kesinti bölme eşiği (sn).
+GROUND_DUEL_VEL_DIFF_HALF_SEC = 0.08
+GROUND_DUEL_VEL_MAX_GAP_SEC = 0.25
+# Kapanma hızı (closing speed) ölçümünün yakınlık başlangıcından ne kadar öncesine bakacağı (sn).
+GROUND_DUEL_APPROACH_WINDOW_SEC = 0.60
+# Yakınlık sonrası mesafe açılma hızı (reopen) ölçüm penceresi (sn).
+GROUND_DUEL_POST_WINDOW_SEC = 0.50
+# Rakibin top sahibine göre en az bağıl kapanma hızı (m/sn; yaklaşma + yakınlık 80. yüzdelik).
+GROUND_DUEL_MIN_CLOSING_SPEED_MPS = 0.80
+# Yakınlık sırasında ortanca bağıl teğet hız bu eşiği (m/sn) aşarsa yanından geçme (fly-by) sayılır.
+GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS = 2.50
+# Orta-yüksek teğet hız + hızlı yeniden açılma birlikte görülürse yanından geçme sayılır (m/sn).
+GROUND_DUEL_FLYBY_TANGENTIAL_MPS = 1.50
+GROUND_DUEL_FLYBY_REOPEN_MPS = 2.50
+# Top sahibine etki: yakınlık öncesi vs sırası/sonrası hız düşüşü (m/sn ve oran).
+GROUND_DUEL_IMPACT_POST_WINDOW_SEC = 0.30
+GROUND_DUEL_MIN_CARRIER_SPEED_DROP_MPS = 0.80
+GROUND_DUEL_MIN_CARRIER_SPEED_DROP_RATIO = 0.25
+# Top sahibine etki: yön değişimi eşiği (derece) ve gürültüyü önleyen en az hareket hızı (m/sn).
+GROUND_DUEL_DIR_CHANGE_WINDOW_SEC = 0.45
+GROUND_DUEL_DIR_CHANGE_MIN_SPEED_MPS = 1.20
+GROUND_DUEL_MIN_CARRIER_DIR_CHANGE_DEG = 35.0
+# Top sahibine etki: pas olmaksızın topun sahipten ayrılma mesafesi (m) ve penceresi (sn).
+GROUND_DUEL_BALL_SEPARATION_DIST_M = 2.50
+GROUND_DUEL_BALL_SEPARATION_WINDOW_SEC = 0.25
+# Piksel kutusu (bbox) örtüşmesi (IoU) destekleyici temas kanıtı eşiği (bbox sütunları yoksa atlanır).
+GROUND_DUEL_MIN_BBOX_IOU = 0.10
+# Önceden yakın markaj (pre-engaged) istisnası: rakip top kontrolü başlamadan önce zaten
+# dibinde duruyorsa yüksek kapanma hızı oluşmaz; dar mesafe + güçlü kutu örtüşmesi +
+# mesafenin açılmaması birlikte sağlanırsa yönelme kapısı geçilmiş sayılır.
+GROUND_DUEL_TIGHT_ENGAGE_MAX_DIST_M = 1.00
+GROUND_DUEL_TIGHT_ENGAGE_BBOX_IOU = 0.15
+GROUND_DUEL_TIGHT_ENGAGE_MAX_REOPEN_MPS = 0.50
+# Sabit top saklama (hold-up) istisnası: top sahibi zaten duruyorsa (<0,8 m/sn) hız düşüşü/yön değişimi
+# beklenemez; bu durumda sıkı mesafe ve düşük teğet hızla temas kanıtı kabul edilir.
+GROUND_DUEL_STATIONARY_CARRIER_SPEED_MPS = 0.80
+GROUND_DUEL_HOLDUP_MAX_DIST_M = 1.50
+GROUND_DUEL_HOLDUP_MAX_TANGENTIAL_MPS = 1.00
 
 
