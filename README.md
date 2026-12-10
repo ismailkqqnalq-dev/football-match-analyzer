@@ -255,3 +255,5 @@ Docker Compose ile başlatma:
   ```bash
   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
   ```
+
+**Pull Request (PR) Kuralı:** Tüm PR'larda [.github/pull_request_template.md](.github/pull_request_template.md) şablonunun kullanılması ve benchmark (önce/sonra) tablosunun doldurulması zorunludur (yalnızca belge veya test içeren PR'larda gerekçe belirtilir).
