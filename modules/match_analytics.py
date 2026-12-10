@@ -31,6 +31,7 @@ from pandas.api.types import union_categoricals
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
+from modules.advanced_stats import compute_advanced_passing_stats
 from modules.analytics_common import (
     _get_human_class_names,
     _bool_mask,
@@ -1824,6 +1825,10 @@ class MatchAnalyzer:
         pass_stats = self.detect_passes(timeline_df)
         team_shape = self.compute_team_shape(timeline_df=timeline_df)
         pressing_stats = self.compute_pressing(timeline_df, pass_stats=pass_stats)
+        advanced_passing = compute_advanced_passing_stats(
+            pass_stats.get("events") or [],
+            is_calibrated=self.is_calibrated,
+        )
 
         if not self.is_calibrated and not self.allow_pixel_fallback:
             heatmaps: Dict[str, Any] = {"status": "requires_calibration"}
@@ -1847,6 +1852,7 @@ class MatchAnalyzer:
             "has_pitch_ball": self.has_pitch_ball,
             "possession": possession_stats,
             "passes": pass_stats,
+            "advanced_passing": advanced_passing,
             "pressing": pressing_stats,
             "team_shape": team_shape,
             "heatmaps": heatmaps,
