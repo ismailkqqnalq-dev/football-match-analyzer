@@ -247,12 +247,7 @@ TEAM_COLOR_SPACE = "LAB"
 # kilitlemeden önce görülmesi gereken minimum örnek sayısı
 TEAM_CLASSIFIER_MIN_SAMPLES_FOR_LOCK = 3
 # Kilitli bir track_id için periyodik forma rengi yenileme aralığı (kare/gözlem)
-# Ölçüm (tactical_10min ilk 60 sn, 3002 kare, ~28 kişi/kare, ByteTrack, kod hızlandırması sonrası):
-# kare başı maliyet aralık=5 -> 9,2 ms, 10 -> 4,1 ms, 15 -> 2,8 ms, 25 -> 1,9 ms.
-# Aralık büyüdükçe titreme azalır ama yanlış ilk kilidin düzelmesi gecikir (medyan 75 -> 117 -> 145 gözlem) ve
-# oy penceresi (7 oy x aralık) sahne kesmelerini de kapsayıp kilit korunumunu bozar: e2e sahne-kesmesi
-# testi aralık=10'da geçer, 12 ve 15'te kırılır. 10 bu yüzden en büyük güvenli değerdir.
-TEAM_CLASSIFIER_LOCK_REFRESH_INTERVAL = 10
+TEAM_CLASSIFIER_LOCK_REFRESH_INTERVAL = 5
 # Hareketli çoğunluk oylaması pencere boyutu ve kilit güncelleme eşiği
 TEAM_CLASSIFIER_VOTE_WINDOW = 7
 TEAM_CLASSIFIER_VOTE_MIN_AGREEMENT = 0.6
