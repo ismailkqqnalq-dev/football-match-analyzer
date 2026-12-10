@@ -326,6 +326,13 @@ CAMERA_MOTION_MIN_TRACKED_POINTS = 15
 # Kare-kare hareket homografisi hesaplanırken RANSAC eşiği (piksel).
 CAMERA_MOTION_RANSAC_THRESHOLD = 3.0
 
+# Izlenen noktalarin yeniden kullanimi: basariyla izlenen (RANSAC inlier) noktalar
+# bir sonraki karede yeniden kullanilir; izgara taramasi (goodFeaturesToTrack)
+# en gec bu kadar karede bir ya da nokta sayisi alt sinirin altina dusunce yapilir.
+# 1 = her karede yeniden tara (eski davranis).
+CAMERA_MOTION_REDETECT_INTERVAL = 1
+CAMERA_MOTION_REDETECT_MIN_POINTS = 100
+
 # SAHNE KESMESİ (SCENE CUT) TESPİTİ
 # Yayın başka bir kameraya (tekrar izleme, close-up vb.) aniden geçtiğinde,
 # iki ardışık karenin histogramı çok farklılaşır. Bu korelasyon değerinin

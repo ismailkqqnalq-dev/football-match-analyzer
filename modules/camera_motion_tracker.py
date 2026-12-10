@@ -113,6 +113,7 @@ class CameraMotionTracker:
         self._fade_degraded_count: int = 0
         self._recovery_streak: int = 0
         self._anchor_green_ratio: float = 0.0
+        self._frames_since_detect: int = 0
 
         self._prev_thumb_gray: Optional[np.ndarray] = None
         self._prev_thumb_edges: Optional[np.ndarray] = None
@@ -346,6 +347,41 @@ class CameraMotionTracker:
         hs = max(48, int(round(h * scale)))
         gray_flow = cv2.resize(gray, (ws, hs), interpolation=cv2.INTER_AREA)
         return gray_flow, float(ws) / float(w), float(hs) / float(h)
+
+    # ----------------------------------------------------------------
+    def _reusable_points(
+        self,
+        good_curr_flow: np.ndarray,
+        inlier_mask: Optional[np.ndarray],
+        mask_flow: np.ndarray,
+    ) -> Optional[np.ndarray]:
+        """
+        Bu karede başarıyla izlenen (RANSAC inlier) noktaları bir sonraki kare
+        için yeniden kullanılabiliyorsa döndürür; ızgara taramasını
+        (goodFeaturesToTrack) her karede tekrarlamamak içindir.
+        `CAMERA_MOTION_REDETECT_INTERVAL` kare dolduğunda, noktalar
+        `CAMERA_MOTION_REDETECT_MIN_POINTS` altına düştüğünde ya da aralık 1 ise
+        None döner ve noktalar yeniden aranır. Bu karenin oyuncu/top maskesine
+        düşen noktalar atılır.
+        """
+        interval = int(getattr(config, "CAMERA_MOTION_REDETECT_INTERVAL", 1))
+        if interval <= 1 or self._frames_since_detect + 1 >= interval:
+            return None
+        pts = good_curr_flow
+        if inlier_mask is not None and len(inlier_mask) == len(pts):
+            pts = pts[inlier_mask.reshape(-1).astype(bool)]
+        if len(pts) == 0:
+            return None
+        h, w = mask_flow.shape[:2]
+        xy = np.round(pts.reshape(-1, 2)).astype(np.int64)
+        inside = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
+        keep = np.zeros(len(xy), dtype=bool)
+        keep[inside] = mask_flow[xy[inside, 1], xy[inside, 0]] > 0
+        pts = pts[keep]
+        min_pts = int(getattr(config, "CAMERA_MOTION_REDETECT_MIN_POINTS", 100))
+        if len(pts) < max(min_pts, int(config.CAMERA_MOTION_MIN_TRACKED_POINTS)):
+            return None
+        return pts.reshape(-1, 1, 2).astype(np.float32)
 
     # ----------------------------------------------------------------
     def _detect_scene_cut(self, prev_gray: np.ndarray, curr_gray: np.ndarray) -> bool:
@@ -885,6 +921,7 @@ class CameraMotionTracker:
         self._prev_flow_scale = (1.0, 1.0)
         self.cumulative_matrix = np.eye(3, dtype=np.float64)
         self.frame_count = 0
+        self._frames_since_detect = 0
         self.tracking_lost = False
         self.scene_cut_detected = False
         self.is_anchored = False
@@ -1354,7 +1391,13 @@ class CameraMotionTracker:
             self._maybe_insert_keyframe(gray, mask, frame.shape, pinned=False)
 
         self._update_baseline_ema(signals, corr_min, corr_baseline_min, inlier_ratio)
-        self.prev_points = self._detect_features(gray_flow, mask_flow, scale_avg)
+        reused = self._reusable_points(good_curr_flow, inlier_mask, mask_flow)
+        if reused is not None:
+            self.prev_points = reused
+            self._frames_since_detect += 1
+        else:
+            self.prev_points = self._detect_features(gray_flow, mask_flow, scale_avg)
+            self._frames_since_detect = 0
         self._store_prev_signals(
             gray, gray_flow, (sx, sy), signals, reset_baseline=False
         )
