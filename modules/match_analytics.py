@@ -982,9 +982,11 @@ class MatchAnalyzer:
         Kalibrasyon yoksa sayı üretmez ve status='not_calibrated' döndürür.
         """
         ppda_note = (
-            "Gerçek PPDA'da faul ve topa müdahale (tackle) de sayılır; bu yalnızca takip "
-            "verisine dayandığı için ppda_proxy paydasında yalnızca pres sonucu kazanılan "
-            "toplar ve rakibin kendi ilk %60 bölgesindeki top kayıpları kullanılır."
+            "Gerçek PPDA'da faul, topa müdahale (tackle) ve araya girme sayılır; bu yalnızca "
+            "takip verisine dayandığı için ppda_proxy payında rakibin kendi ilk %60 bölgesindeki "
+            "pas denemeleri (tamamlanan + başarısız), paydasında ise aynı bölgede kazanılan "
+            "presler ile savunan takımın topu kazandığı top kayıpları tekilleştirilerek "
+            "(aynı top kazanımı en fazla bir kez) kullanılır."
         )
         if not self.is_calibrated:
             return {
@@ -1016,6 +1018,7 @@ class MatchAnalyzer:
                 "counterpress_success_pct": 0.0,
                 "ppda_proxy": None,
                 "opp_passes_in_zone": 0,
+                "opp_pass_attempts_in_zone": 0,
                 "def_actions_in_zone": 0,
             }
 
@@ -1173,7 +1176,7 @@ class MatchAnalyzer:
                 near = opp_rows[dists <= press_radius_m]
                 for idx_r in near:
                     op_tid = str(sub_tid[idx_r])
-                    if not op_tid or op_tid in ("None", "nan", ""):
+                    if not op_tid or op_tid in ("None", "nan", "") or op_tid == carrier_tid:
                         continue
                     rec = active_presses.get(op_tid)
                     if rec is None:
@@ -1258,6 +1261,22 @@ class MatchAnalyzer:
             if recovered:
                 cp_success[losing_team] += 1
 
+        # PPDA paydasinda ayni top kazaniminin cift sayilmasini onlemek icin,
+        # zaman serisinde rakip kontrolunden sonra topu geri kazanma bloklarini numaralandir
+        def _build_recovery_block_ids(our_team_name: str, opp_team_name: str) -> np.ndarray:
+            block_ids = np.zeros(len(tl_fids), dtype=np.int64)
+            block_id = 0
+            seen_opp = True
+            for idx_tl, tm_val in enumerate(tl_teams):
+                if tm_val == opp_team_name:
+                    seen_opp = True
+                elif tm_val == our_team_name:
+                    if seen_opp:
+                        block_id += 1
+                        seen_opp = False
+                    block_ids[idx_tl] = block_id
+            return block_ids
+
         # Takim bazinda pres, karsi pres ve PPDA proxy ozetleri
         team_stats: Dict[str, Dict[str, Any]] = {}
         for our_team in ("Team A", "Team B"):
@@ -1271,31 +1290,76 @@ class MatchAnalyzer:
             cp_s = cp_success[our_team]
             cp_pct = round((cp_s / cp_c) * 100.0, 2) if cp_c > 0 else 0.0
 
+            our_recovery_blocks = _build_recovery_block_ids(our_team, opp_team)
+
             # PPDA proxy bolgesi: rakibin kendi sahasinin ilk %60'i (opp hucum yonune normalize x <= 63 m)
+            # Pay: rakibin bolgeden baslattigi pas denemeleri (tamamlanan + basarisiz/turnover)
+            # Payda: ayni bolgedeki kazanilan presler ve savunanin topu kazandigi turnover'lar (tekillestirilmis)
             opp_passes_in_zone = 0
-            opp_turnovers_in_zone = 0
+            opp_failed_passes_in_zone = 0
+            def_action_keys: set = set()
+
             for ev in pass_events:
                 if ev.get("from_team") != opp_team:
                     continue
-                nx, _ = normalize_to_attack_right(ev.get("start_x"), ev.get("start_y"), ev.get("attack_dir"))
-                if nx is None or nx > zone_limit_m:
+                ev_type = ev.get("event_type")
+                if ev_type not in ("completed_pass", "turnover"):
                     continue
-                if ev.get("event_type") == "completed_pass":
-                    opp_passes_in_zone += 1
-                elif ev.get("event_type") == "turnover":
-                    opp_turnovers_in_zone += 1
 
-            won_press_in_zone = 0
+                ev_dir = ev.get("attack_dir")
+                if ev_dir is None and ev.get("start_frame") is not None:
+                    ev_dir = self._resolve_attack_dir_for_frame(
+                        resolved_halves, opp_team, int(ev["start_frame"])
+                    )
+
+                nx_start, _ = normalize_to_attack_right(ev.get("start_x"), ev.get("start_y"), ev_dir)
+                if nx_start is not None and nx_start <= zone_limit_m:
+                    if ev_type == "completed_pass":
+                        opp_passes_in_zone += 1
+                    else:
+                        opp_failed_passes_in_zone += 1
+
+                # Savunma aksiyonu yalnizca top savunan takima gectiginde ve topun kazanildigi nokta bolgedeyken sayilir
+                if ev_type == "turnover" and ev.get("to_team") == our_team:
+                    nx_end, _ = normalize_to_attack_right(ev.get("end_x"), ev.get("end_y"), ev_dir)
+                    if nx_end is not None and nx_end <= zone_limit_m:
+                        ef = int(ev["end_frame"]) if ev.get("end_frame") is not None else None
+                        if ef is not None:
+                            ti = int(np.searchsorted(tl_fids, ef, side="left"))
+                            if ti < len(tl_fids) and int(tl_fids[ti]) == ef and our_recovery_blocks[ti] > 0:
+                                def_action_keys.add(("block", int(our_recovery_blocks[ti])))
+                            else:
+                                def_action_keys.add(("turn_frame", ef))
+                        else:
+                            def_action_keys.add(("turn_idx", id(ev)))
+
             for p in t_press:
                 if p["outcome"] != "won":
                     continue
-                opp_dir = self._resolve_attack_dir_for_frame(resolved_halves, opp_team, int(p["frame_idx"]))
+                f0 = int(p["frame_idx"])
+                opp_dir = self._resolve_attack_dir_for_frame(resolved_halves, opp_team, f0)
                 nx, _ = normalize_to_attack_right(p["x"], p["y"], opp_dir)
-                if nx is not None and nx <= zone_limit_m:
-                    won_press_in_zone += 1
+                if nx is None or nx > zone_limit_m:
+                    continue
+                tl_lo = int(np.searchsorted(tl_fids, f0, side="right"))
+                tl_hi = int(np.searchsorted(tl_fids, f0 + outcome_frames, side="right"))
+                win_hits = np.flatnonzero(tl_teams[tl_lo:tl_hi] == our_team)
+                if len(win_hits) > 0:
+                    rec_idx = tl_lo + int(win_hits[0])
+                    if our_recovery_blocks[rec_idx] > 0:
+                        def_action_keys.add(("block", int(our_recovery_blocks[rec_idx])))
+                    else:
+                        def_action_keys.add(("press_frame", f0))
+                else:
+                    def_action_keys.add(("press_frame", f0))
 
-            def_actions = won_press_in_zone + opp_turnovers_in_zone
-            ppda_proxy = round(float(opp_passes_in_zone) / float(def_actions), 2) if def_actions > 0 else None
+            opp_pass_attempts_in_zone = opp_passes_in_zone + opp_failed_passes_in_zone
+            def_actions = len(def_action_keys)
+            ppda_proxy = (
+                round(float(opp_pass_attempts_in_zone) / float(def_actions), 2)
+                if def_actions > 0
+                else None
+            )
 
             team_stats[our_team] = {
                 "pressures": n_press,
@@ -1306,6 +1370,7 @@ class MatchAnalyzer:
                 "counterpress_success_pct": cp_pct,
                 "ppda_proxy": ppda_proxy,
                 "opp_passes_in_zone": opp_passes_in_zone,
+                "opp_pass_attempts_in_zone": opp_pass_attempts_in_zone,
                 "def_actions_in_zone": def_actions,
             }
 
