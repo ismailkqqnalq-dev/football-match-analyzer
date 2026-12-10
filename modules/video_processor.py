@@ -39,7 +39,12 @@ class VideoProcessor:
         vp.release()
     """
 
-    def __init__(self, input_path: str, output_path: Optional[str] = None):
+    def __init__(
+        self,
+        input_path: str,
+        output_path: Optional[str] = None,
+        frame_step: int = 1,
+    ):
         """
         Parametreler
         ------------
@@ -49,7 +54,17 @@ class VideoProcessor:
             Çizimli çıktı videosunun kaydedileceği yol. None veya "" verilirse
             VideoWriter başlatılmaz (has_writer == False) ve write_frame() güvenli
             bir no-op olarak çalışır.
+        frame_step : int, optional
+            Her N kareden yalnızca birini işler (varsayılan 1 = tüm kareler).
+            N > 1 iken etkin FPS (= kaynak_fps / N) kullanılır ve `read_frames()`
+            ardışık işlenen kare indeksleri (0, 1, 2, ...) döndürür.
         """
+        if isinstance(frame_step, bool) or not isinstance(frame_step, (int, np.integer)):
+            raise ValueError(f"frame_step pozitif bir tam sayı olmalıdır (verilen: {frame_step!r}).")
+        step_val = int(frame_step)
+        if step_val < 1:
+            raise ValueError(f"frame_step en az 1 olmalıdır (verilen: {step_val}).")
+
         input_path = os.fspath(input_path)
         output_path = os.fspath(output_path) if output_path else None
 
@@ -58,6 +73,7 @@ class VideoProcessor:
 
         self.input_path = input_path
         self.output_path = output_path
+        self.frame_step = step_val
         self._released = False
 
         # cv2.VideoCapture: video dosyasını frame frame okumamızı sağlayan nesne
@@ -68,8 +84,10 @@ class VideoProcessor:
         # Video meta verilerini (genişlik, yükseklik, fps, toplam frame sayısı) al
         self.frame_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         self.frame_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        self.fps = self.cap.get(cv2.CAP_PROP_FPS)
-        self.total_frames = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        raw_fps = self.cap.get(cv2.CAP_PROP_FPS)
+        self.source_fps = raw_fps
+        raw_total_frames = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        self.source_total_frames = raw_total_frames
 
         # Decompression bomb ve sahte aşırı çözünürlük saldırılarına karşı güvenlik sınırları
         max_w = int(getattr(config, "SECURITY_MAX_VIDEO_WIDTH", 4096))
@@ -86,17 +104,38 @@ class VideoProcessor:
                 f"Video çözünürlüğü güvenlik sınırları dışında: "
                 f"{self.frame_width}x{self.frame_height} (maks: {max_w}x{max_h})."
             )
-        if self.fps is not None and np.isfinite(self.fps) and self.fps > max_fps:
+        if self.source_fps is not None and np.isfinite(self.source_fps) and self.source_fps > max_fps:
             self.cap.release()
             raise SecurityViolationError(
-                f"Video FPS değeri güvenlik sınırını aşıyor: {self.fps:.2f} > {max_fps:.2f}."
+                f"Video FPS değeri güvenlik sınırını aşıyor: {self.source_fps:.2f} > {max_fps:.2f}."
             )
 
-        print(
-            f"[VideoProcessor] Video yüklendi: {os.path.basename(input_path)} | "
-            f"Çözünürlük: {self.frame_width}x{self.frame_height} | "
-            f"FPS: {self.fps:.2f} | Toplam Frame: {self.total_frames}"
+        # Etkin FPS (= kaynak_fps / frame_step) ve işlenecek toplam kare sayısı
+        if self.source_fps is not None and np.isfinite(self.source_fps) and self.source_fps > 0:
+            self.fps = float(self.source_fps) / float(self.frame_step)
+        else:
+            self.fps = self.source_fps
+
+        self.total_frames = (
+            (raw_total_frames + self.frame_step - 1) // self.frame_step
+            if raw_total_frames > 0
+            else raw_total_frames
         )
+
+        if self.frame_step > 1:
+            print(
+                f"[VideoProcessor] Video yüklendi: {os.path.basename(input_path)} | "
+                f"Çözünürlük: {self.frame_width}x{self.frame_height} | "
+                f"Kaynak FPS: {self.source_fps:.2f} -> Etkin FPS: {self.fps:.2f} "
+                f"(frame_step={self.frame_step}) | "
+                f"İşlenecek Frame: {self.total_frames}/{self.source_total_frames}"
+            )
+        else:
+            print(
+                f"[VideoProcessor] Video yüklendi: {os.path.basename(input_path)} | "
+                f"Çözünürlük: {self.frame_width}x{self.frame_height} | "
+                f"FPS: {self.fps:.2f} | Toplam Frame: {self.total_frames}"
+            )
 
         # Eğer çıktı yolu verildiyse, VideoWriter nesnesini hazırla.
         self.writer = None
@@ -143,10 +182,12 @@ class VideoProcessor:
         Yields
         ------
         (frame_index, frame) : Tuple[int, np.ndarray]
-            frame_index -> videodaki sıra numarası (0'dan başlar)
+            frame_index -> işlenen kare sıra numarası (0'dan başlar; kaynak videodaki
+            kare = frame_index * frame_step, saniye = frame_index / self.fps)
             frame -> BGR formatında NumPy dizisi (OpenCV varsayılanı)
         """
         frame_index = 0
+        step = max(1, int(getattr(self, "frame_step", 1)))
         total = self.total_frames if self.total_frames > 0 else None
 
         # tqdm ile terminalde ilerleme çubuğu gösteriyoruz
@@ -165,6 +206,19 @@ class VideoProcessor:
 
                 frame_index += 1
                 progress_bar.update(1)
+
+                if step > 1:
+                    eof = False
+                    for _ in range(step - 1):
+                        if hasattr(self.cap, "grab"):
+                            ok_skip = self.cap.grab()
+                        else:
+                            ok_skip, _ = self.cap.read()
+                        if not ok_skip:
+                            eof = True
+                            break
+                    if eof:
+                        break
         finally:
             progress_bar.close()
 

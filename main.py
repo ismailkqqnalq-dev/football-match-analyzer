@@ -50,7 +50,18 @@ from modules.ml_analyzer import MLAnalyzer
 from modules.url_input import VideoUrlError, resolve_input
 
 
-def parse_args():
+def _positive_int(value: str) -> int:
+    """Pozitif tam sayı (>= 1) CLI argüman doğrulayıcısı."""
+    try:
+        ival = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Geçerli bir tam sayı bekleniyor: {value!r}") from exc
+    if ival < 1:
+        raise argparse.ArgumentTypeError(f"Değer en az 1 olmalıdır (verilen: {ival}).")
+    return ival
+
+
+def parse_args(argv=None):
     """Komut satırı argümanlarını okur (video yolu ve 90 dk üretim bayrakları)."""
     parser = argparse.ArgumentParser(description="Futbol Maç Analiz ve Oyuncu Takip Sistemi")
     parser.add_argument(
@@ -106,6 +117,10 @@ def parse_args():
         help="Test için yalnızca ilk N kareyi işle (varsayılan: tüm video)"
     )
     parser.add_argument(
+        "--frame-step", type=_positive_int, default=1,
+        help="Her N kareden yalnızca birini işle (varsayılan: 1 = tüm kareler; ör. 50 fps klipte 2 -> 25 etkin fps)"
+    )
+    parser.add_argument(
         "--no-analytics", action="store_true",
         help="Video bitiminde Adım 7 taktik analiz ve ısı haritası üretimini atla"
     )
@@ -121,7 +136,7 @@ def parse_args():
         "--no-homography-log", action="store_true",
         help="Kare bazında kalibrasyon kaydını (homography_log.csv) yazmayı atla"
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def main():
@@ -155,9 +170,10 @@ def main():
         if args.batch_size is not None
         else (config.DETECTION_BATCH_SIZE if detector.device.startswith("cuda") else 1)
     )
+    frame_step = max(1, int(getattr(args, "frame_step", 1)))
     print(
         f"[Pipeline] YOLO batch_size={batch_size} | tracker={args.tracker} | "
-        f"flush_interval={args.flush_interval} | export_dir={export_dir}"
+        f"frame_step={frame_step} | flush_interval={args.flush_interval} | export_dir={export_dir}"
     )
 
     # --- Adım 3 için: Tracker'ları video döngüsünden ÖNCE bir kere oluştur ---
@@ -216,11 +232,15 @@ def main():
             "python utils/calibrate_homography.py --input <video_yolu>\n"
         )
 
-    with VideoProcessor(args.input, output_video_path) as vp:
+    vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}
+    with VideoProcessor(args.input, output_video_path, **vp_kwargs) as vp:
+        effective_fps = vp.fps
+        source_fps = getattr(vp, "source_fps", effective_fps)
+        cal_start_frame = int(getattr(config, "CALIBRATION_FRAME_INDEX", 0)) // frame_step
         if hybrid_calibrator is not None:
-            hybrid_calibrator.set_fps(vp.fps)
+            hybrid_calibrator.set_fps(effective_fps)
         exporter = DataExporter(
-            fps=vp.fps,
+            fps=effective_fps,
             output_dir=export_dir,
             flush_interval=args.flush_interval,
             enable_csv=enable_csv,
@@ -241,7 +261,7 @@ def main():
                     motion_matrix = hybrid_calibrator.process_frame(
                         frame_idx, frame, raw_detections
                     )
-                elif frame_idx >= config.CALIBRATION_FRAME_INDEX:
+                elif frame_idx >= cal_start_frame:
                     motion_matrix = motion_tracker.update(frame, raw_detections)
                 else:
                     motion_matrix = None
@@ -378,7 +398,12 @@ def main():
                     export_dir=export_dir,
                     detector_path=getattr(detector, "model_path", config.YOLO_MODEL_PATH),
                     pitch_model_path=config.PITCH_KEYPOINT_MODEL_PATH,
-                    extra={"tracker": args.tracker, "fps": round(float(vp.fps), 3)},
+                    extra={
+                        "tracker": args.tracker,
+                        "fps": round(float(effective_fps), 3),
+                        "source_fps": round(float(source_fps), 3),
+                        "frame_step": frame_step,
+                    },
                 )
                 print(f"[Manifest] Model parmak izi kaydedildi: {manifest_path}")
             except Exception as exc:
@@ -387,25 +412,25 @@ def main():
             # Adım 7 ve Adım 8 için veri kaynağını seç (SQLite -> CSV -> bellek)
             def _load_match_analyzer() -> MatchAnalyzer:
                 if sql_out_path and os.path.isfile(sql_out_path):
-                    return MatchAnalyzer.from_sql(sql_out_path, fps=vp.fps)
+                    return MatchAnalyzer.from_sql(sql_out_path, fps=effective_fps)
                 if csv_out_path and os.path.isfile(csv_out_path):
-                    return MatchAnalyzer.from_csv(csv_out_path, fps=vp.fps)
-                return MatchAnalyzer(exporter.to_dataframe(), fps=vp.fps)
+                    return MatchAnalyzer.from_csv(csv_out_path, fps=effective_fps)
+                return MatchAnalyzer(exporter.to_dataframe(), fps=effective_fps)
 
             def _load_ml_analyzer(analytics_sum) -> MLAnalyzer:
                 blend_map = getattr(exporter, "_frame_blend_shifts", None) or None
                 if sql_out_path and os.path.isfile(sql_out_path):
                     return MLAnalyzer.from_sql(
-                        sql_out_path, fps=vp.fps, analytics_summary=analytics_sum,
+                        sql_out_path, fps=effective_fps, analytics_summary=analytics_sum,
                         blend_shifts=blend_map,
                     )
                 if csv_out_path and os.path.isfile(csv_out_path):
                     return MLAnalyzer.from_csv(
-                        csv_out_path, fps=vp.fps, analytics_summary=analytics_sum,
+                        csv_out_path, fps=effective_fps, analytics_summary=analytics_sum,
                         blend_shifts=blend_map,
                     )
                 return MLAnalyzer(
-                    exporter.to_dataframe(), fps=vp.fps, analytics_summary=analytics_sum,
+                    exporter.to_dataframe(), fps=effective_fps, analytics_summary=analytics_sum,
                     blend_shifts=blend_map,
                 )
 

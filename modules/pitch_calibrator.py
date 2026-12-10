@@ -1333,9 +1333,9 @@ class HybridPitchCalibrator:
             self.smooth_frames, int(math.ceil(float(disagreement) / self.blend_step_m))
         )
         if self.blend_max_sec > 0.0:
-            max_blend_frames = max(self.smooth_frames, int(round(self.blend_max_sec * self.fps)))
+            max_blend_frames = max(1, int(round(self.blend_max_sec * self.fps)))
             total_by_step = min(total_by_step, max_blend_frames)
-        self._blend_total = total_by_step
+        self._blend_total = max(1, total_by_step)
         self.calibration_count += 1
         self.last_calibration_reason = reason
         self._advance_active_blend()

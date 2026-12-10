@@ -14,6 +14,7 @@ Güvenlik Katmanları:
 """
 
 from contextlib import asynccontextmanager
+import inspect
 import os
 import queue
 import re
@@ -121,6 +122,7 @@ def _default_pipeline_executor(
     export_dir: Path,
     tracker: str = "deepsort",
     flush_interval: int = 2500,
+    frame_step: int = 1,
 ) -> None:
     """İzole alt süreç (`shell=False`) üzerinden analiz pipeline'ını çalıştırır."""
     safe_env = os.environ.copy()
@@ -129,6 +131,7 @@ def _default_pipeline_executor(
         "YOLO_CONFIG_DIR",
         os.path.join(os.path.expanduser("~"), ".cache", "ultralytics_cfg"),
     )
+    step = max(1, int(frame_step))
     cmd = [
         sys.executable,
         str(_MAIN_PY),
@@ -142,6 +145,8 @@ def _default_pipeline_executor(
         "--tracker",
         tracker if tracker in _ALLOWED_TRACKERS else "deepsort",
     ]
+    if step > 1:
+        cmd.extend(["--frame-step", str(step)])
     res = subprocess.run(
         cmd,
         cwd=str(_REPO_ROOT),
@@ -168,7 +173,7 @@ class BoundedJobQueue:
         jobs_dir: Path,
         max_queued_jobs: int = 16,
         max_workers: int = 1,
-        executor: Optional[Callable[[Path, Path, str, int], None]] = None,
+        executor: Optional[Callable[..., None]] = None,
         job_ttl_sec: float = 24 * 3600,
     ):
         self.jobs_dir = Path(jobs_dir).resolve()
@@ -222,6 +227,34 @@ class BoundedJobQueue:
             self._started = False
             self._workers.clear()
 
+    def _invoke_executor(
+        self,
+        input_path: Path,
+        export_dir: Path,
+        tracker: str,
+        flush_interval: int,
+        frame_step: int,
+    ) -> None:
+        try:
+            sig = inspect.signature(self._executor)
+            params = list(sig.parameters.values())
+            accepts_step = (
+                "frame_step" in sig.parameters
+                or any(p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for p in params)
+                or sum(
+                    1
+                    for p in params
+                    if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ) >= 5
+            )
+        except (TypeError, ValueError):
+            accepts_step = True
+
+        if accepts_step:
+            self._executor(input_path, export_dir, tracker, flush_interval, frame_step)
+        else:
+            self._executor(input_path, export_dir, tracker, flush_interval)
+
     def _worker_loop(self) -> None:
         while True:
             item = self._queue.get()
@@ -229,7 +262,7 @@ class BoundedJobQueue:
                 self._queue.task_done()
                 break
 
-            job_id, input_path, export_dir, tracker, flush_interval = item
+            job_id, input_path, export_dir, tracker, flush_interval, frame_step = item
             try:
                 with self._lock:
                     rec = self._jobs.get(job_id)
@@ -238,7 +271,7 @@ class BoundedJobQueue:
                     rec["status"] = "running"
                     rec["started_at"] = time.time()
 
-                self._executor(input_path, export_dir, tracker, flush_interval)
+                self._invoke_executor(input_path, export_dir, tracker, flush_interval, frame_step)
                 artifacts = _collect_job_artifacts(export_dir)
 
                 with self._lock:
@@ -307,11 +340,13 @@ class BoundedJobQueue:
         video_meta: Dict[str, Any],
         tracker: str = "deepsort",
         flush_interval: int = 2500,
+        frame_step: int = 1,
     ) -> Dict[str, Any]:
         if not self._started:
             self.start()
         self.purge_expired()
 
+        step = max(1, int(frame_step))
         record = {
             "job_id": job_id,
             "status": "queued",
@@ -320,6 +355,7 @@ class BoundedJobQueue:
             "completed_at": None,
             "error": None,
             "video_meta": video_meta,
+            "frame_step": step,
             "artifacts": [],
             "_export_dir": export_dir,
         }
@@ -327,7 +363,7 @@ class BoundedJobQueue:
             self._jobs[job_id] = record
 
         try:
-            self._queue.put_nowait((job_id, input_path, export_dir, tracker, flush_interval))
+            self._queue.put_nowait((job_id, input_path, export_dir, tracker, flush_interval, step))
         except queue.Full as exc:
             with self._lock:
                 self._jobs.pop(job_id, None)
@@ -348,6 +384,7 @@ class BoundedJobQueue:
                 "completed_at": rec["completed_at"],
                 "error": rec["error"],
                 "video_meta": rec["video_meta"],
+                "frame_step": rec.get("frame_step", 1),
                 "artifacts": list(rec["artifacts"]),
             }
 
@@ -392,7 +429,7 @@ def create_app(
     upload_rate_limit_per_min: Optional[int] = None,
     max_queued_jobs: Optional[int] = None,
     max_workers: Optional[int] = None,
-    job_executor: Optional[Callable[[Path, Path, str, int], None]] = None,
+    job_executor: Optional[Callable[..., None]] = None,
     job_ttl_seconds: Optional[float] = None,
 ) -> FastAPI:
     """Güvenlik sertleştirmeli FastAPI uygulamasını yapılandırır ve döndürür."""
@@ -582,12 +619,19 @@ def create_app(
         file: UploadFile = File(...),
         tracker: str = Form("deepsort"),
         flush_interval: int = Form(2500),
+        frame_step: int = Form(1),
     ) -> Dict[str, Any]:
         norm_tracker = str(tracker).strip().lower()
         if norm_tracker not in _ALLOWED_TRACKERS:
             raise HTTPException(
                 status_code=400,
                 detail=f"Geçersiz tracker seçimi. İzin verilenler: {sorted(_ALLOWED_TRACKERS)}",
+            )
+
+        if int(frame_step) < 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Geçersiz frame_step değeri; en az 1 olmalıdır.",
             )
 
         raw_ext = Path(file.filename or "upload.mp4").suffix.lower()
@@ -636,6 +680,7 @@ def create_app(
                 video_meta=video_meta,
                 tracker=norm_tracker,
                 flush_interval=max(0, int(flush_interval)),
+                frame_step=int(frame_step),
             )
         except HTTPException:
             shutil.rmtree(job_root, ignore_errors=True)
