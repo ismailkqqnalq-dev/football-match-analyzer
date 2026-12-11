@@ -59,7 +59,6 @@ CSV_COLUMNS = [
     "duration_sec",
     "closing_speed_mps",
     "tangential_speed_mps",
-    "carrier_speed_drop",
     "system_decision",
     "system_outcome",
     "human_label",
@@ -227,7 +226,6 @@ def candidates_to_dataframe(candidates: List[Dict[str, Any]]) -> pd.DataFrame:
             "duration_sec": round(float(c["duration_sec"]), 2),
             "closing_speed_mps": round(float(c["closing_speed_mps"]), 2),
             "tangential_speed_mps": round(float(c["tangential_speed_mps"]), 2),
-            "carrier_speed_drop": round(float(c["carrier_speed_drop_mps"]), 2),
             "system_decision": c["system_decision"],
             "system_outcome": c["outcome"],
             "human_label": "",
@@ -296,7 +294,6 @@ def export_candidates_from_run_dir(
         "out_csv": os.path.abspath(out_csv),
         "fps": fps,
         "is_calibrated": analyzer.is_calibrated,
-        "bbox_available": bool(collected.get("bbox_available", False)),
         "relaxed_radius_m": relaxed_radius_m,
         "relaxed_min_duration_sec": relaxed_min_duration_sec,
         "selection": sel_meta,
@@ -415,11 +412,10 @@ def evaluate_labeled_candidates(df: pd.DataFrame) -> Dict[str, Any]:
     current_metrics = _classification_metrics(y_true, y_sys)
 
     feature_specs = [
-        ("min_dist_m", "GROUND_DUEL_RADIUS_M", "<=", float(getattr(config, "GROUND_DUEL_RADIUS_M", 2.0))),
-        ("duration_sec", "GROUND_DUEL_MIN_DURATION_SEC", ">=", float(getattr(config, "GROUND_DUEL_MIN_DURATION_SEC", 0.40))),
-        ("closing_speed_mps", "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", ">=", float(getattr(config, "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", 0.80))),
-        ("tangential_speed_mps", "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", "<=", float(getattr(config, "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", 2.50))),
-        ("carrier_speed_drop", "GROUND_DUEL_MIN_CARRIER_SPEED_DROP_MPS", ">=", float(getattr(config, "GROUND_DUEL_MIN_CARRIER_SPEED_DROP_MPS", 0.80))),
+        ("min_dist_m", "GROUND_DUEL_RADIUS_M", "<=", float(getattr(config, "GROUND_DUEL_RADIUS_M", 1.4))),
+        ("duration_sec", "GROUND_DUEL_MIN_DURATION_SEC", ">=", float(getattr(config, "GROUND_DUEL_MIN_DURATION_SEC", 0.50))),
+        ("closing_speed_mps", "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", ">=", float(getattr(config, "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", 1.00))),
+        ("tangential_speed_mps", "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", "<=", float(getattr(config, "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", 1.40))),
     ]
 
     feature_summary: Dict[str, Any] = {}
@@ -462,10 +458,10 @@ def evaluate_labeled_candidates(df: pd.DataFrame) -> Dict[str, Any]:
 
     # Birleşik eşik önerisi (en temel 4 kapı üzerinde ızgara araması: mesafe, süre, kapanma, teğet)
     joint_cols = [
-        ("min_dist_m", "GROUND_DUEL_RADIUS_M", "<=", float(getattr(config, "GROUND_DUEL_RADIUS_M", 2.0))),
-        ("duration_sec", "GROUND_DUEL_MIN_DURATION_SEC", ">=", float(getattr(config, "GROUND_DUEL_MIN_DURATION_SEC", 0.40))),
-        ("closing_speed_mps", "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", ">=", float(getattr(config, "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", 0.80))),
-        ("tangential_speed_mps", "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", "<=", float(getattr(config, "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", 2.50))),
+        ("min_dist_m", "GROUND_DUEL_RADIUS_M", "<=", float(getattr(config, "GROUND_DUEL_RADIUS_M", 1.4))),
+        ("duration_sec", "GROUND_DUEL_MIN_DURATION_SEC", ">=", float(getattr(config, "GROUND_DUEL_MIN_DURATION_SEC", 0.50))),
+        ("closing_speed_mps", "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", ">=", float(getattr(config, "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", 1.00))),
+        ("tangential_speed_mps", "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", "<=", float(getattr(config, "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", 1.40))),
     ]
     available_joint = [spec for spec in joint_cols if spec[0] in arrays]
 
@@ -520,10 +516,6 @@ def evaluate_labeled_candidates(df: pd.DataFrame) -> Dict[str, Any]:
                 cfg_name: round(float(thr), 3)
                 for (_, cfg_name, _, _), thr in zip(available_joint, best_combo)
             }
-            if "carrier_speed_drop" in feature_summary:
-                suggested_cfg["GROUND_DUEL_MIN_CARRIER_SPEED_DROP_MPS"] = feature_summary[
-                    "carrier_speed_drop"
-                ]["best_1d_threshold"]
             threshold_suggestions = {
                 "suggested_config": suggested_cfg,
                 "projected_metrics": best_metrics,
@@ -658,8 +650,7 @@ def main(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     print(
         f"Aday listesi yazıldı: {res['out_csv']} "
         f"(toplam={res['rows_written']} | duel={sel['duels_kept']}, not_duel={sel['not_duels_kept']} "
-        f"/ ham={sel['total_raw']}, kırpıldı={'evet' if sel['capped'] else 'hayır'}, "
-        f"bbox={'var' if res['bbox_available'] else 'yok'})"
+        f"/ ham={sel['total_raw']}, kırpıldı={'evet' if sel['capped'] else 'hayır'})"
     )
     if args.json_out:
         j_dir = os.path.dirname(os.path.abspath(args.json_out))
