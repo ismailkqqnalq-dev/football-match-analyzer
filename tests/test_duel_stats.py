@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from modules.duel_stats import collect_ground_duel_candidates
 from modules.match_analytics import MatchAnalyzer
 from modules.report.builder import build_match_report
 
@@ -58,12 +59,28 @@ def _extract_report_json(html_text: str) -> dict:
     return json.loads(m.group(1).replace("<\\/", "</"))
 
 
+def _collect_candidates(analyzer: MatchAnalyzer, tl, ps, fps: float) -> list:
+    """Resmi + sınırda adayların karar ve elenme nedenleriyle birlikte listesini döndürür."""
+    resolved_codes, resolved_list, _ = analyzer._get_resolved_teams_and_halves(use_calibrated=True)
+    collected = collect_ground_duel_candidates(
+        df=analyzer.df,
+        timeline_df=tl,
+        fps=fps,
+        is_calibrated=analyzer.is_calibrated,
+        spells=analyzer._extract_spells(tl),
+        pass_stats=ps,
+        resolved_team_codes=resolved_codes,
+        resolved_team_list=resolved_list,
+    )
+    return collected["candidates"]
+
+
 def test_ground_duels_won_lost_and_uncertain_with_team_and_player_accounting():
     """
     Aynı zaman çizelgesinde 3 farklı mücadele sonucu doğrulanır:
-    1) f=5..14 (0,40 sn): A1 topa sahipken B1 1,2 m yaklaşıyor; sonra A1 topu koruyor -> carrier_won (Team A)
-    2) f=65..74 (0,40 sn): A1 topa sahipken B1 1,0 m yaklaşıyor; sonra top B1'e geçiyor -> challenger_won (Team B)
-    3) f=140..149 (0,40 sn): B2 topa sahipken A2 1,1 m yaklaşıyor; ardından top kayboluyor -> uncertain
+    1) f=5..19 (0,60 sn): A1 topa sahipken B1 1,2 m yaklaşıyor; sonra A1 topu koruyor -> carrier_won (Team A)
+    2) f=62..76 (0,60 sn): A1 topa sahipken B1 1,0 m yaklaşıyor; sonra top B1'e geçiyor -> challenger_won (Team B)
+    3) f=140..154 (0,60 sn): B2 topa sahipken A2 1,1 m yaklaşıyor; ardından top kayboluyor -> uncertain
     """
     fps = 25.0
     rows = []
@@ -73,7 +90,7 @@ def test_ground_duels_won_lost_and_uncertain_with_team_and_player_accounting():
         rows.append(_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps))
         rows.append(_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps))
         rows.append(_row(f, "A1", "player", "Team A", 35.0, 34.0, fps))
-        b1_x = 36.2 if 5 <= f <= 14 else 45.0
+        b1_x = 36.2 if 5 <= f <= 19 else 45.0
         rows.append(_row(f, "B1", "player", "Team B", b1_x, 34.0, fps))
         rows.append(_row(f, "A2", "player", "Team A", 50.0, 15.0, fps))
         rows.append(_row(f, "B2", "player", "Team B", 70.0, 50.0, fps))
@@ -90,7 +107,7 @@ def test_ground_duels_won_lost_and_uncertain_with_team_and_player_accounting():
     # --- Mücadele 2: f=60..115 (B1 topu kapar -> challenger_won) ---
     for f in range(60, 116):
         a1_x = 40.0 if f <= 76 else 32.0
-        b1_x = 41.0 if 65 <= f <= 78 else (48.0 if f < 65 else 46.0)
+        b1_x = 41.0 if 62 <= f <= 78 else (48.0 if f < 62 else 46.0)
         rows.append(_row(f, "A1", "player", "Team A", a1_x, 34.0, fps))
         rows.append(_row(f, "B1", "player", "Team B", b1_x, 34.0, fps))
         rows.append(_row(f, "A2", "player", "Team A", 50.0, 15.0, fps))
@@ -111,16 +128,16 @@ def test_ground_duels_won_lost_and_uncertain_with_team_and_player_accounting():
         rows.append(_row(f, "B2", "player", "Team B", 70.0, 50.0, fps))
         rows.append(_row(f, "ball", "ball", None, 52.0, 5.0, fps))
 
-    # --- Mücadele 3: f=135..220 (B2 vs A2 f=140..149, sonra top kaybolur -> uncertain) ---
+    # --- Mücadele 3: f=135..220 (B2 vs A2 f=140..154, sonra top kaybolur -> uncertain) ---
     for f in range(135, 221):
-        a2_x = 68.9 if 140 <= f <= 149 else 60.0
+        a2_x = 68.9 if 140 <= f <= 154 else 60.0
         rows.append(_row(f, "A1", "player", "Team A", 32.0, 34.0, fps))
         rows.append(_row(f, "B1", "player", "Team B", 46.0, 34.0, fps))
         rows.append(_row(f, "A2", "player", "Team A", a2_x, 50.0, fps))
         rows.append(_row(f, "B2", "player", "Team B", 70.0, 50.0, fps))
-        if f <= 149:
+        if f <= 154:
             rows.append(_row(f, "ball", "ball", None, 70.0, 50.0, fps))
-        # f >= 150: top görünmüyor -> belirsiz sonuç
+        # f >= 155: top görünmüyor -> belirsiz sonuç
 
     analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
     tl, _ = analyzer.compute_possession()
@@ -314,7 +331,7 @@ def test_html_report_renders_ground_duels_and_stays_compatible_with_legacy_summa
         rows.append(_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps))
         rows.append(_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps))
         rows.append(_row(f, "A1", "player", "Team A", 40.0, 34.0, fps))
-        b1_x = 41.2 if 5 <= f <= 15 else 52.0
+        b1_x = 41.2 if 5 <= f <= 19 else 52.0
         rows.append(_row(f, "B1", "player", "Team B", b1_x, 34.0, fps))
         rows.append(_row(f, "ball", "ball", None, 40.0, 34.0, fps))
 
@@ -356,8 +373,9 @@ def test_html_report_renders_ground_duels_and_stays_compatible_with_legacy_summa
 
 def test_ground_duels_rejects_tangential_flyby_opponent():
     """
-    Yanından teğet geçen rakip (yüksek teğet hız + kısa yakınlık + top sahibinde etki yok)
-    yakınlık yarıçapına (<= 2,0 m) girse bile yerden ikili mücadele sayılmamalıdır.
+    Yanından teğet geçen rakip, temas mesafesine (0,8 m) girip yakınlık bölgesinde yeterli süre
+    (>= 0,50 sn) kalsa bile yüksek teğet hızı nedeniyle yerden ikili mücadele sayılmamalıdır.
+    Elenme nedeni yalnızca "tangential" olmalıdır (mesafe, süre ve kapanma kapıları geçilir).
     """
     fps = 25.0
     rows = []
@@ -382,14 +400,19 @@ def test_ground_duels_rejects_tangential_flyby_opponent():
     res = analyzer.compute_ground_duels(tl, pass_stats=ps)
 
     assert res["status"] == "ok"
-    assert res["bbox_available"] is False
     assert res["total_duels"] == 0
 
+    cands = _collect_candidates(analyzer, tl, ps, fps)
+    assert len(cands) == 1
+    assert cands[0]["system_decision"] == "not_duel"
+    assert cands[0]["reject_reasons"] == ["tangential"]
+    assert cands[0]["tangential_speed_mps"] > 1.4
 
-def test_ground_duels_accepts_closing_and_slowing_challenger_with_carrier_impact():
+
+def test_ground_duels_accepts_closing_challenger_staying_in_contact():
     """
-    Yaklaşıp temas mesafesinde yavaşlayan ve top sahibini belirgin biçimde yavaşlatan rakip
-    yerden ikili mücadele olarak sayılmalı; olay kaydında kinematik özellikler yer almalıdır.
+    Top sahibine kapanıp temas mesafesinde (~0,8 m) yeterli süre kalan rakip yerden ikili
+    mücadele olarak sayılmalı; olay kaydında kapanma ve teğet hız özellikleri yer almalıdır.
     """
     fps = 25.0
     rows = []
@@ -429,9 +452,37 @@ def test_ground_duels_accepts_closing_and_slowing_challenger_with_carrier_impact
     assert ev["outcome"] == "carrier_won"
     assert ev["closing_speed_mps"] >= 1.5
     assert ev["tangential_speed_mps"] <= 0.5
-    assert ev["carrier_speed_drop_mps"] >= 2.0
-    assert "speed_drop" in ev["impact_signals"]
-    assert ev["bbox_max_iou"] is None
+    assert ev["active_close_sec"] >= 0.5
+    # Kaldırılan kapılara (etki, bbox) bağlı alanlar olay kaydında yer almamalı
+    for removed in ("impact_signals", "carrier_speed_drop_mps", "bbox_max_iou", "reopen_speed_mps"):
+        assert removed not in ev
+
+
+def test_ground_duels_rejects_challenger_that_never_closes_in():
+    """
+    Top sahibinin yanında baştan beri duran (kapanma hareketi olmayan) rakip, 1,0 m mesafede
+    1,0 sn kalsa bile sayılmaz: kapanma hızı kapısı tek başına eler (özel istisna yok).
+    """
+    fps = 25.0
+    rows = []
+    for f in range(50):
+        rows.append(_row(f, "A_gk", "goalkeeper", "Team A", 5.0, 34.0, fps))
+        rows.append(_row(f, "B_gk", "goalkeeper", "Team B", 100.0, 34.0, fps))
+        rows.append(_row(f, "A1", "player", "Team A", 40.0, 34.0, fps))
+        rows.append(_row(f, "B1", "player", "Team B", 41.0, 34.0, fps))
+        rows.append(_row(f, "ball", "ball", None, 40.0, 34.0, fps))
+
+    analyzer = MatchAnalyzer(pd.DataFrame(rows), fps=fps)
+    tl, _ = analyzer.compute_possession()
+    ps = analyzer.detect_passes(tl)
+    res = analyzer.compute_ground_duels(tl, pass_stats=ps)
+
+    assert res["status"] == "ok"
+    assert res["total_duels"] == 0
+
+    cands = _collect_candidates(analyzer, tl, ps, fps)
+    assert len(cands) == 1
+    assert cands[0]["reject_reasons"] == ["closing_speed"]
 
 
 def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_path):
@@ -453,7 +504,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team A", "carrier_track_id": "10",
             "challenger_team": "Team B", "challenger_track_id": "20",
             "min_dist_m": 0.65, "duration_sec": 0.90, "closing_speed_mps": 2.4,
-            "tangential_speed_mps": 0.8, "carrier_speed_drop": 2.5,
+            "tangential_speed_mps": 0.8,
             "system_decision": "duel", "system_outcome": "challenger_won",
             "human_label": "duel", "human_note": "",
         },
@@ -462,7 +513,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team B", "carrier_track_id": "21",
             "challenger_team": "Team A", "challenger_track_id": "11",
             "min_dist_m": 0.80, "duration_sec": 0.70, "closing_speed_mps": 1.9,
-            "tangential_speed_mps": 1.0, "carrier_speed_drop": 1.8,
+            "tangential_speed_mps": 1.0,
             "system_decision": "duel", "system_outcome": "carrier_won",
             "human_label": "evet", "human_note": "",
         },
@@ -472,7 +523,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team A", "carrier_track_id": "12",
             "challenger_team": "Team B", "challenger_track_id": "22",
             "min_dist_m": 1.75, "duration_sec": 0.45, "closing_speed_mps": 0.9,
-            "tangential_speed_mps": 2.2, "carrier_speed_drop": 0.2,
+            "tangential_speed_mps": 2.2,
             "system_decision": "duel", "system_outcome": "carrier_won",
             "human_label": "not_duel", "human_note": "yanindan gecme",
         },
@@ -482,7 +533,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team B", "carrier_track_id": "23",
             "challenger_team": "Team A", "challenger_track_id": "13",
             "min_dist_m": 0.70, "duration_sec": 0.35, "closing_speed_mps": 2.1,
-            "tangential_speed_mps": 0.9, "carrier_speed_drop": 1.6,
+            "tangential_speed_mps": 0.9,
             "system_decision": "not_duel", "system_outcome": "challenger_won",
             "human_label": "duel", "human_note": "kisa sert mudahale",
         },
@@ -492,7 +543,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team A", "carrier_track_id": "14",
             "challenger_team": "Team B", "challenger_track_id": "24",
             "min_dist_m": 1.90, "duration_sec": 0.20, "closing_speed_mps": 0.3,
-            "tangential_speed_mps": 3.1, "carrier_speed_drop": 0.0,
+            "tangential_speed_mps": 3.1,
             "system_decision": "not_duel", "system_outcome": "carrier_won",
             "human_label": "0", "human_note": "",
         },
@@ -501,7 +552,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team B", "carrier_track_id": "25",
             "challenger_team": "Team A", "challenger_track_id": "15",
             "min_dist_m": 2.20, "duration_sec": 0.16, "closing_speed_mps": 0.5,
-            "tangential_speed_mps": 2.9, "carrier_speed_drop": 0.1,
+            "tangential_speed_mps": 2.9,
             "system_decision": "not_duel", "system_outcome": "carrier_won",
             "human_label": "hayir", "human_note": "",
         },
@@ -511,7 +562,7 @@ def test_export_duel_candidates_evaluate_precision_recall_and_suggestions(tmp_pa
             "carrier_team": "Team A", "carrier_track_id": "16",
             "challenger_team": "Team B", "challenger_track_id": "26",
             "min_dist_m": 1.50, "duration_sec": 0.20, "closing_speed_mps": 1.0,
-            "tangential_speed_mps": 1.5, "carrier_speed_drop": 0.5,
+            "tangential_speed_mps": 1.5,
             "system_decision": "not_duel", "system_outcome": "uncertain",
             "human_label": "", "human_note": "",
         },

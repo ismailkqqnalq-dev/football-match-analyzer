@@ -3,12 +3,11 @@ duel_stats.py
 -------------
 Takip verisinden "yerden ikili mücadele (ground duel) — yaklaşık" metriğini üretir.
 
-2D saha (metre) koordinatları, topa sahip olma zaman çizelgesi ve (varsa) piksel
-kutusu (bbox) bilgileri üzerinden, top bir oyuncunun kontrolündeyken rakip bir
-oyuncunun topa/top sahibine niyetle yaklaşması (kapanma hızı + yanından geçmeme),
-yeterli süre temas mesafesinde kalması ve top sahibinde/topta etki oluşturması
-(hız düşüşü, yön değişimi, top ayrılması veya kutu örtüşmesi) koşullarını birlikte
-denetleyerek yerden ikili mücadele yaklaşığını tespit eder.
+2D saha (metre) koordinatları ve topa sahip olma zaman çizelgesi üzerinden, top bir
+oyuncunun kontrolündeyken rakip bir oyuncunun top sahibine/topa temas mesafesine
+girmesi, yeterli süre yakınlık bölgesinde kalması, top sahibine doğru kapanması ve
+yanından teğet geçmemesi koşullarını birlikte denetleyerek yerden ikili mücadele
+yaklaşığını tespit eder.
 """
 
 import math
@@ -38,10 +37,9 @@ _GROUND_DUEL_NOTE_TR = (
     "kutusu örtüşmesinden türetilen yaklaşık bir ölçüdür; kayarak müdahale (tackle), "
     "fiziksel temas şiddeti veya faul ayrımı yapmaz. "
     "Pres (compute_pressing) top sahibine uygulanan genel baskıyı (~3,0 m) ölçerken, "
-    "yerden ikili mücadele dar yarıçapta (~2,0 m) yeterli süre kalma, rakibin top sahibine "
-    "doğru kapanması (yanından teğet geçişlerin elenmesi) ve top sahibinde/topta etki "
-    "(hız düşüşü, yön değişimi, top ayrılması veya kutu teması) işaretlerinin birlikte "
-    "sağlanmasını arar. "
+    "yerden ikili mücadele rakibin top sahibine temas mesafesine (~1,4 m) girmesini, "
+    "yakınlık bölgesinde (~2,5 m) yeterli süre (~0,5 sn) kalmasını ve top sahibine doğru "
+    "kapanmasını (yanından teğet geçişlerin elenmesi) birlikte arar. "
     "Oyuncu kırılımı takip kimliği (track_id) bazlıdır; oyuncu kadrajdan çıkıp döndüğünde "
     "kimlik değişebileceğinden kalıcı oyuncu kimliği değildir."
 )
@@ -55,8 +53,6 @@ _NOT_CALIBRATED_NOTE_TR = (
     "Saha kalibrasyonu olmadığı için yerden ikili mücadele metrikleri üretilmedi."
 )
 
-_BBOX_COLS = ("bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2")
-
 
 def _pct_or_none(won: int, resolved: int) -> Optional[float]:
     """Payda 0 ise None, aksi halde yüzde (0..100, 2 ondalık) döndürür."""
@@ -69,31 +65,12 @@ def _clamp01(val: float) -> float:
     return max(0.0, min(1.0, float(val)))
 
 
-def _bbox_iou(
-    b1: Tuple[float, float, float, float],
-    b2: Tuple[float, float, float, float],
-) -> float:
-    """İki piksel kutusu (x1, y1, x2, y2) arasındaki örtüşme oranını (IoU) hesaplar."""
-    x1 = max(b1[0], b2[0])
-    y1 = max(b1[1], b2[1])
-    x2 = min(b1[2], b2[2])
-    y2 = min(b1[3], b2[3])
-    iw = max(0.0, x2 - x1)
-    ih = max(0.0, y2 - y1)
-    inter = iw * ih
-    if inter <= 0.0:
-        return 0.0
-    a1 = max(0.0, b1[2] - b1[0]) * max(0.0, b1[3] - b1[1])
-    a2 = max(0.0, b2[2] - b2[0]) * max(0.0, b2[3] - b2[1])
-    denom = a1 + a2 - inter
-    return inter / denom if denom > 0.0 else 0.0
-
-
 def _load_duel_thresholds() -> Dict[str, float]:
     """Config sabitlerinden tüm yerden ikili mücadele eşiklerini okur."""
     return {
-        "duel_radius_m": float(getattr(config, "GROUND_DUEL_RADIUS_M", 2.0)),
-        "duel_min_duration_sec": float(getattr(config, "GROUND_DUEL_MIN_DURATION_SEC", 0.40)),
+        "duel_radius_m": float(getattr(config, "GROUND_DUEL_RADIUS_M", 1.4)),
+        "duel_proximity_radius_m": float(getattr(config, "GROUND_DUEL_PROXIMITY_RADIUS_M", 2.5)),
+        "duel_min_duration_sec": float(getattr(config, "GROUND_DUEL_MIN_DURATION_SEC", 0.50)),
         "duel_merge_gap_sec": float(getattr(config, "GROUND_DUEL_MERGE_GAP_SEC", 0.50)),
         "duel_outcome_window_sec": float(getattr(config, "GROUND_DUEL_OUTCOME_WINDOW_SEC", 2.5)),
         "duel_spell_max_gap_sec": float(getattr(config, "GROUND_DUEL_SPELL_MAX_GAP_SEC", 0.50)),
@@ -102,26 +79,8 @@ def _load_duel_thresholds() -> Dict[str, float]:
         "duel_vel_diff_half_sec": float(getattr(config, "GROUND_DUEL_VEL_DIFF_HALF_SEC", 0.08)),
         "duel_vel_max_gap_sec": float(getattr(config, "GROUND_DUEL_VEL_MAX_GAP_SEC", 0.25)),
         "duel_approach_window_sec": float(getattr(config, "GROUND_DUEL_APPROACH_WINDOW_SEC", 0.60)),
-        "duel_post_window_sec": float(getattr(config, "GROUND_DUEL_POST_WINDOW_SEC", 0.50)),
-        "duel_min_closing_speed_mps": float(getattr(config, "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", 0.80)),
-        "duel_max_tangential_speed_mps": float(getattr(config, "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", 2.50)),
-        "duel_flyby_tangential_mps": float(getattr(config, "GROUND_DUEL_FLYBY_TANGENTIAL_MPS", 1.50)),
-        "duel_flyby_reopen_mps": float(getattr(config, "GROUND_DUEL_FLYBY_REOPEN_MPS", 2.50)),
-        "duel_impact_post_window_sec": float(getattr(config, "GROUND_DUEL_IMPACT_POST_WINDOW_SEC", 0.30)),
-        "duel_min_carrier_speed_drop_mps": float(getattr(config, "GROUND_DUEL_MIN_CARRIER_SPEED_DROP_MPS", 0.80)),
-        "duel_min_carrier_speed_drop_ratio": float(getattr(config, "GROUND_DUEL_MIN_CARRIER_SPEED_DROP_RATIO", 0.25)),
-        "duel_dir_change_window_sec": float(getattr(config, "GROUND_DUEL_DIR_CHANGE_WINDOW_SEC", 0.45)),
-        "duel_dir_change_min_speed_mps": float(getattr(config, "GROUND_DUEL_DIR_CHANGE_MIN_SPEED_MPS", 1.20)),
-        "duel_min_carrier_dir_change_deg": float(getattr(config, "GROUND_DUEL_MIN_CARRIER_DIR_CHANGE_DEG", 35.0)),
-        "duel_ball_separation_dist_m": float(getattr(config, "GROUND_DUEL_BALL_SEPARATION_DIST_M", 2.50)),
-        "duel_ball_separation_window_sec": float(getattr(config, "GROUND_DUEL_BALL_SEPARATION_WINDOW_SEC", 0.25)),
-        "duel_min_bbox_iou": float(getattr(config, "GROUND_DUEL_MIN_BBOX_IOU", 0.10)),
-        "duel_tight_engage_max_dist_m": float(getattr(config, "GROUND_DUEL_TIGHT_ENGAGE_MAX_DIST_M", 1.00)),
-        "duel_tight_engage_bbox_iou": float(getattr(config, "GROUND_DUEL_TIGHT_ENGAGE_BBOX_IOU", 0.15)),
-        "duel_tight_engage_max_reopen_mps": float(getattr(config, "GROUND_DUEL_TIGHT_ENGAGE_MAX_REOPEN_MPS", 0.50)),
-        "duel_stationary_carrier_speed_mps": float(getattr(config, "GROUND_DUEL_STATIONARY_CARRIER_SPEED_MPS", 0.80)),
-        "duel_holdup_max_dist_m": float(getattr(config, "GROUND_DUEL_HOLDUP_MAX_DIST_M", 1.50)),
-        "duel_holdup_max_tangential_mps": float(getattr(config, "GROUND_DUEL_HOLDUP_MAX_TANGENTIAL_MPS", 1.00)),
+        "duel_min_closing_speed_mps": float(getattr(config, "GROUND_DUEL_MIN_CLOSING_SPEED_MPS", 1.0)),
+        "duel_max_tangential_speed_mps": float(getattr(config, "GROUND_DUEL_MAX_TANGENTIAL_SPEED_MPS", 1.4)),
     }
 
 
@@ -338,53 +297,6 @@ def _build_track_kinematics(
     return kin
 
 
-def _build_track_bboxes(
-    df: pd.DataFrame,
-    p_idx: np.ndarray,
-    p_ord: Optional[np.ndarray],
-    p_fids: np.ndarray,
-    p_tid_codes: np.ndarray,
-    tid_list: List[str],
-    target_codes: Set[int],
-) -> Tuple[Dict[str, Dict[int, Tuple[float, float, float, float]]], bool]:
-    """
-    Veride bbox sütunları (bbox_x1..bbox_y2) varsa aday track_id'ler için kare bazlı
-    piksel kutusu haritası oluşturur. Sütunlar yoksa (boş dict, False) döner.
-    """
-    if any(col not in df.columns for col in _BBOX_COLS):
-        return {}, False
-    if not target_codes:
-        return {}, True
-
-    target_arr = np.fromiter(target_codes, dtype=np.int32)
-    mask = np.isin(p_tid_codes, target_arr)
-    rel_idx = np.flatnonzero(mask)
-    if len(rel_idx) == 0:
-        return {}, True
-
-    orig_rows = p_idx[p_ord[rel_idx]] if p_ord is not None else p_idx[rel_idx]
-    sub_f = p_fids[rel_idx]
-    sub_tc = p_tid_codes[rel_idx]
-
-    bx1 = pd.to_numeric(df["bbox_x1"].iloc[orig_rows], errors="coerce").to_numpy(dtype=np.float64)
-    by1 = pd.to_numeric(df["bbox_y1"].iloc[orig_rows], errors="coerce").to_numpy(dtype=np.float64)
-    bx2 = pd.to_numeric(df["bbox_x2"].iloc[orig_rows], errors="coerce").to_numpy(dtype=np.float64)
-    by2 = pd.to_numeric(df["bbox_y2"].iloc[orig_rows], errors="coerce").to_numpy(dtype=np.float64)
-
-    finite = np.isfinite(bx1) & np.isfinite(by1) & np.isfinite(bx2) & np.isfinite(by2)
-    if not np.any(finite):
-        return {}, False
-
-    bboxes: Dict[str, Dict[int, Tuple[float, float, float, float]]] = defaultdict(dict)
-    for k in np.flatnonzero(finite).tolist():
-        tid_str = tid_list[int(sub_tc[k])]
-        fid = int(sub_f[k])
-        if fid not in bboxes[tid_str]:
-            bboxes[tid_str][fid] = (float(bx1[k]), float(by1[k]), float(bx2[k]), float(by2[k]))
-
-    return dict(bboxes), True
-
-
 def _resolve_candidate_outcome(
     s0: int,
     s1: int,
@@ -448,228 +360,70 @@ def _resolve_candidate_outcome(
 def _evaluate_candidate_signals(
     cand: Dict[str, Any],
     kin: Dict[str, Dict[int, Tuple[float, float, float, float, float]]],
-    bboxes: Dict[str, Dict[int, Tuple[float, float, float, float]]],
-    has_bbox: bool,
     tl_fids: np.ndarray,
     tl_bx: np.ndarray,
     tl_by: np.ndarray,
-    tl_clean_tids: List[Optional[str]],
-    tl_clean_teams: np.ndarray,
-    completed_passes_by_team: Dict[str, List[int]],
-    reset_frames: np.ndarray,
     fps: float,
     thresholds: Dict[str, float],
 ) -> Dict[str, Any]:
     """
-    Bir yakınlık adayı için niyet (kapanma, teğet hız, yeniden açılma) ve etki
-    (top sahibi hız düşüşü, yön değişimi, top ayrılması, bbox örtüşmesi) özelliklerini
-    hesaplayıp resmi eşiklere göre karar (is_duel) üretir.
+    Bir yakınlık adayı için niyet özelliklerini (top sahibine kapanma hızı ve teğet hız)
+    hesaplayıp mesafe, süre, kapanma ve teğet hız eşiklerine göre karar (is_duel) üretir.
     """
     s0 = int(cand["start_frame"])
     s1 = int(cand["end_frame"])
     ct = cand["carrier_track_id"]
     ot = cand["challenger_track_id"]
-    poss_team = cand["carrier_team"]
-    opp_team = cand["challenger_team"]
-    active_official_frames = int(cand.get("active_official_frames", cand["active_frames"]))
-    active_close_sec = float(active_official_frames) / fps
+    active_close_sec = float(cand["active_zone_frames"]) / fps
     min_dist_m = float(cand["min_distance_m"])
 
     ck = kin.get(ct, {})
     ok = kin.get(ot, {})
-    cb = bboxes.get(ct, {}) if has_bbox else {}
-    ob = bboxes.get(ot, {}) if has_bbox else {}
 
     approach_frames = max(1, int(round(thresholds["duel_approach_window_sec"] * fps)))
-    post_frames = max(1, int(round(thresholds["duel_post_window_sec"] * fps)))
-    impact_post_frames = max(1, int(round(thresholds["duel_impact_post_window_sec"] * fps)))
-    dir_win_frames = max(1, int(round(thresholds["duel_dir_change_window_sec"] * fps)))
-    ball_sep_frames = max(1, int(round(thresholds["duel_ball_separation_window_sec"] * fps)))
-    outcome_frames = max(1, int(round(thresholds["duel_outcome_window_sec"] * fps)))
-    min_retain_frames = max(1, int(round(thresholds["duel_min_retain_sec"] * fps)))
 
-    # 1) Kapanma (closing speed) & teğet hız (tangential speed) & bbox örtüşmesi
+    # Kapanma hızı (closing speed) ve teğet hız (tangential speed)
     closing_samples: List[float] = []
     tangential_samples: List[float] = []
-    iou_samples: List[float] = []
 
     for f in range(s0 - approach_frames, s1 + 1):
-        if f in ok:
-            ox, oy, ovx, ovy, _ = ok[f]
-            ref_x = ref_y = None
-            ref_vx = ref_vy = 0.0
-            if f in ck:
-                ref_x, ref_y, ref_vx, ref_vy, _ = ck[f]
-            else:
-                ti = int(np.searchsorted(tl_fids, f, side="left"))
-                if ti < len(tl_fids) and int(tl_fids[ti]) == f:
-                    bx_v = float(tl_bx[ti])
-                    by_v = float(tl_by[ti])
-                    if math.isfinite(bx_v) and math.isfinite(by_v):
-                        ref_x, ref_y = bx_v, by_v
+        if f not in ok:
+            continue
+        ox, oy, ovx, ovy, _ = ok[f]
+        ref_x = ref_y = None
+        ref_vx = ref_vy = 0.0
+        if f in ck:
+            ref_x, ref_y, ref_vx, ref_vy, _ = ck[f]
+        else:
+            ti = int(np.searchsorted(tl_fids, f, side="left"))
+            if ti < len(tl_fids) and int(tl_fids[ti]) == f:
+                bx_v = float(tl_bx[ti])
+                by_v = float(tl_by[ti])
+                if math.isfinite(bx_v) and math.isfinite(by_v):
+                    ref_x, ref_y = bx_v, by_v
 
-            if ref_x is not None and ref_y is not None:
-                rx = ref_x - ox
-                ry = ref_y - oy
-                dist = math.hypot(rx, ry)
-                if dist > 1e-4:
-                    ux = rx / dist
-                    uy = ry / dist
-                    rvx = ovx - ref_vx
-                    rvy = ovy - ref_vy
-                    closing_samples.append(rvx * ux + rvy * uy)
-                    if f >= s0:
-                        tangential_samples.append(abs(rvx * (-uy) + rvy * ux))
-
-        if has_bbox and s0 <= f <= s1 and f in cb and f in ob:
-            iou_samples.append(_bbox_iou(cb[f], ob[f]))
-
-    # 2) Yakınlık sonrası yeniden açılma hızı (reopen speed)
-    reopen_samples: List[float] = []
-    for f in range(s1 + 1, s1 + post_frames + 1):
-        if f in ck and f in ok:
-            cx, cy, cvx, cvy, _ = ck[f]
-            ox, oy, ovx, ovy, _ = ok[f]
-            rx = cx - ox
-            ry = cy - oy
-            dist = math.hypot(rx, ry)
-            if dist > 1e-4:
-                ux = rx / dist
-                uy = ry / dist
-                rvx = ovx - cvx
-                rvy = ovy - cvy
-                reopen_samples.append(-(rvx * ux + rvy * uy))
+        if ref_x is None or ref_y is None:
+            continue
+        rx = ref_x - ox
+        ry = ref_y - oy
+        dist = math.hypot(rx, ry)
+        if dist > 1e-4:
+            ux = rx / dist
+            uy = ry / dist
+            rvx = ovx - ref_vx
+            rvy = ovy - ref_vy
+            closing_samples.append(rvx * ux + rvy * uy)
+            if f >= s0:
+                tangential_samples.append(abs(rvx * (-uy) + rvy * ux))
 
     closing_speed_mps = float(np.percentile(closing_samples, 80)) if closing_samples else 0.0
     tangential_speed_mps = float(np.median(tangential_samples)) if tangential_samples else 0.0
-    reopen_speed_mps = float(np.median(reopen_samples)) if reopen_samples else 0.0
-    bbox_max_iou: Optional[float] = round(float(max(iou_samples)), 3) if iou_samples else None
 
-    # 3) Top sahibinde hız düşüşü (yakınlık öncesi vs sırası/sonrası)
-    c_pre_speeds = [ck[f][4] for f in range(s0 - approach_frames, s0) if f in ck]
-    c_dur_speeds = [ck[f][4] for f in range(s0, s1 + impact_post_frames + 1) if f in ck]
-    if c_pre_speeds:
-        carrier_pre_speed_mps = float(np.median(c_pre_speeds))
-    elif s0 in ck:
-        carrier_pre_speed_mps = float(ck[s0][4])
-    else:
-        carrier_pre_speed_mps = 0.0
-
-    carrier_low_speed_mps = (
-        float(np.percentile(c_dur_speeds, 15))
-        if c_dur_speeds
-        else carrier_pre_speed_mps
-    )
-    carrier_speed_drop_mps = max(0.0, carrier_pre_speed_mps - carrier_low_speed_mps)
-    carrier_speed_drop_ratio = carrier_speed_drop_mps / max(carrier_pre_speed_mps, 0.5)
-
-    # 4) Top sahibinde yön değişimi (yeterli hızda hareket ederken)
-    min_dir_spd = thresholds["duel_dir_change_min_speed_mps"]
-
-    def _mean_velocity(f_lo: int, f_hi: int) -> Optional[Tuple[float, float]]:
-        vecs = [
-            (ck[f][2], ck[f][3])
-            for f in range(f_lo, f_hi + 1)
-            if f in ck and ck[f][4] >= min_dir_spd
-        ]
-        if not vecs:
-            return None
-        return (
-            float(np.mean([v[0] for v in vecs])),
-            float(np.mean([v[1] for v in vecs])),
-        )
-
-    v_before = _mean_velocity(s0 - dir_win_frames, s0)
-    tail_pad = max(1, int(round(0.15 * fps)))
-    v_after = _mean_velocity(max(s0, s1 - tail_pad), s1 + dir_win_frames)
-    carrier_dir_change_deg = 0.0
-    if v_before is not None and v_after is not None:
-        n1 = math.hypot(v_before[0], v_before[1])
-        n2 = math.hypot(v_after[0], v_after[1])
-        if n1 >= min_dir_spd and n2 >= min_dir_spd:
-            cos_a = (v_before[0] * v_after[0] + v_before[1] * v_after[1]) / (n1 * n2)
-            cos_a = max(-1.0, min(1.0, cos_a))
-            carrier_dir_change_deg = math.degrees(math.acos(cos_a))
-
-    # 5) Top ayrılması / sahiplik kaybı (geçici sonuç + yakınlık bitiminde pas olmaksızın topun uzaklaşması)
-    prov_outcome, _, _ = _resolve_candidate_outcome(
-        s0=s0,
-        s1=s1,
-        poss_team=poss_team,
-        opp_team=opp_team,
-        carrier_tid=ct,
-        challenger_tid=ot,
-        tl_fids=tl_fids,
-        tl_clean_teams=tl_clean_teams,
-        completed_passes_by_team=completed_passes_by_team,
-        reset_frames=reset_frames,
-        outcome_frames=outcome_frames,
-        min_retain_frames=min_retain_frames,
-        next_same_team_start=None,
-    )
-
-    pass_list = completed_passes_by_team[poss_team]
-    p_lo = int(np.searchsorted(pass_list, s0, side="left"))
-    has_pass_near_end = (
-        p_lo < len(pass_list) and int(pass_list[p_lo]) <= (s1 + ball_sep_frames)
-    )
-
-    ball_separated = prov_outcome == "challenger_won"
-    if not ball_separated and not has_pass_near_end:
-        sep_dist = thresholds["duel_ball_separation_dist_m"]
-        tl_lo = int(np.searchsorted(tl_fids, s0, side="left"))
-        tl_hi = int(np.searchsorted(tl_fids, s1 + ball_sep_frames, side="right"))
-        for ti in range(tl_lo, tl_hi):
-            f_val = int(tl_fids[ti])
-            bx_v = float(tl_bx[ti])
-            by_v = float(tl_by[ti])
-            if f_val in ck and math.isfinite(bx_v) and math.isfinite(by_v):
-                d_cb = math.hypot(bx_v - ck[f_val][0], by_v - ck[f_val][1])
-                if d_cb > sep_dist and tl_clean_tids[ti] != ct:
-                    ball_separated = True
-                    break
-
-    # 6) Birleşik kurallı karar (tüm kapılar birlikte sağlanmalı)
+    # Birleşik kurallı karar (tüm kapılar birlikte sağlanmalı)
     passes_distance = min_dist_m <= thresholds["duel_radius_m"]
     passes_duration = active_close_sec >= thresholds["duel_min_duration_sec"]
-    tight_pre_engaged = (
-        bbox_max_iou is not None
-        and bbox_max_iou >= thresholds["duel_tight_engage_bbox_iou"]
-        and min_dist_m <= thresholds["duel_tight_engage_max_dist_m"]
-        and reopen_speed_mps <= thresholds["duel_tight_engage_max_reopen_mps"]
-    )
-    passes_closing = (
-        closing_speed_mps >= thresholds["duel_min_closing_speed_mps"]
-        or tight_pre_engaged
-    )
-    passes_not_flyby = (
-        tangential_speed_mps <= thresholds["duel_max_tangential_speed_mps"]
-        and not (
-            tangential_speed_mps >= thresholds["duel_flyby_tangential_mps"]
-            and reopen_speed_mps >= thresholds["duel_flyby_reopen_mps"]
-        )
-    )
-
-    impact_signals: List[str] = []
-    if (
-        carrier_speed_drop_mps >= thresholds["duel_min_carrier_speed_drop_mps"]
-        and carrier_speed_drop_ratio >= thresholds["duel_min_carrier_speed_drop_ratio"]
-    ):
-        impact_signals.append("speed_drop")
-    if carrier_dir_change_deg >= thresholds["duel_min_carrier_dir_change_deg"]:
-        impact_signals.append("dir_change")
-    if ball_separated:
-        impact_signals.append("ball_separation")
-    if bbox_max_iou is not None and bbox_max_iou >= thresholds["duel_min_bbox_iou"]:
-        impact_signals.append("bbox_overlap")
-    if (
-        carrier_pre_speed_mps < thresholds["duel_stationary_carrier_speed_mps"]
-        and min_dist_m <= thresholds["duel_holdup_max_dist_m"]
-        and tangential_speed_mps <= thresholds["duel_holdup_max_tangential_mps"]
-    ):
-        impact_signals.append("stationary_holdup")
-
-    passes_impact = len(impact_signals) > 0
+    passes_closing = closing_speed_mps >= thresholds["duel_min_closing_speed_mps"]
+    passes_tangential = tangential_speed_mps <= thresholds["duel_max_tangential_speed_mps"]
 
     reject_reasons: List[str] = []
     if not passes_distance:
@@ -678,55 +432,28 @@ def _evaluate_candidate_signals(
         reject_reasons.append("duration")
     if not passes_closing:
         reject_reasons.append("closing_speed")
-    if not passes_not_flyby:
-        reject_reasons.append("flyby")
-    if not passes_impact:
-        reject_reasons.append("impact")
+    if not passes_tangential:
+        reject_reasons.append("tangential")
 
-    is_duel = (
-        passes_distance
-        and passes_duration
-        and passes_closing
-        and passes_not_flyby
-        and passes_impact
-    )
+    is_duel = not reject_reasons
 
     # Sınırda kalma skoru (0..1; 1'e yakın = eşiklerin hemen altında, etiketleme önceliği yüksek)
     s_dist = _clamp01(1.0 - max(0.0, min_dist_m - thresholds["duel_radius_m"]) / 1.0)
     s_dur = _clamp01(active_close_sec / max(thresholds["duel_min_duration_sec"], 1e-6))
-    s_close = 1.0 if tight_pre_engaged else _clamp01(
+    s_close = _clamp01(
         closing_speed_mps / max(thresholds["duel_min_closing_speed_mps"], 1e-6)
     )
     s_tang = _clamp01(
         1.0 - max(0.0, tangential_speed_mps - thresholds["duel_max_tangential_speed_mps"]) / 2.0
     )
-    if passes_impact:
-        s_imp = 1.0
-    else:
-        imp_parts = [
-            _clamp01(carrier_speed_drop_mps / max(thresholds["duel_min_carrier_speed_drop_mps"], 1e-6)),
-            _clamp01(carrier_dir_change_deg / max(thresholds["duel_min_carrier_dir_change_deg"], 1e-6)),
-        ]
-        if bbox_max_iou is not None:
-            imp_parts.append(_clamp01(bbox_max_iou / max(thresholds["duel_min_bbox_iou"], 1e-6)))
-        s_imp = max(imp_parts)
-    borderline_score = round((s_dist + s_dur + s_close + s_tang + s_imp) / 5.0, 4)
+    borderline_score = round((s_dist + s_dur + s_close + s_tang) / 4.0, 4)
 
     return {
         "closing_speed_mps": round(closing_speed_mps, 3),
         "tangential_speed_mps": round(tangential_speed_mps, 3),
-        "reopen_speed_mps": round(reopen_speed_mps, 3),
-        "carrier_pre_speed_mps": round(carrier_pre_speed_mps, 3),
-        "carrier_speed_drop_mps": round(carrier_speed_drop_mps, 3),
-        "carrier_speed_drop_ratio": round(carrier_speed_drop_ratio, 3),
-        "carrier_dir_change_deg": round(carrier_dir_change_deg, 1),
-        "ball_separated": bool(ball_separated),
-        "bbox_max_iou": bbox_max_iou,
-        "impact_signals": impact_signals,
         "is_duel": is_duel,
         "reject_reasons": reject_reasons,
         "borderline_score": borderline_score,
-        "provisional_outcome": prov_outcome,
     }
 
 
@@ -1008,7 +735,7 @@ def _prepare_and_scan_candidates(
 
     merge_gap_frames = max(0, int(round(thresholds["duel_merge_gap_sec"] * fps_val)))
     min_scan_frames = max(1, int(round(scan_min_duration_sec * fps_val)))
-    official_radius_m = thresholds["duel_radius_m"]
+    zone_radius_m = thresholds["duel_proximity_radius_m"]
 
     candidates: List[Dict[str, Any]] = []
     for (carrier_tid, op_tid, poss_team), recs in pair_samples.items():
@@ -1026,10 +753,10 @@ def _prepare_and_scan_candidates(
         sum_x = dedup_recs[0][2]
         sum_y = dedup_recs[0][3]
         active_cnt = 1
-        official_cnt = 1 if dedup_recs[0][1] <= official_radius_m else 0
+        zone_cnt = 1 if dedup_recs[0][1] <= zone_radius_m else 0
 
         def _flush_segment(
-            s0: int, s1: int, cnt: int, off_cnt: int, md: float, sx: float, sy: float
+            s0: int, s1: int, cnt: int, zone_cnt: int, md: float, sx: float, sy: float
         ) -> None:
             if cnt < min_scan_frames:
                 return
@@ -1037,7 +764,7 @@ def _prepare_and_scan_candidates(
                 "start_frame": s0,
                 "end_frame": s1,
                 "active_frames": cnt,
-                "active_official_frames": off_cnt,
+                "active_zone_frames": zone_cnt,
                 "carrier_track_id": carrier_tid,
                 "carrier_team": poss_team,
                 "challenger_track_id": op_tid,
@@ -1055,23 +782,23 @@ def _prepare_and_scan_candidates(
                 sum_x += mx
                 sum_y += my
                 active_cnt += 1
-                if dist <= official_radius_m:
-                    official_cnt += 1
+                if dist <= zone_radius_m:
+                    zone_cnt += 1
             else:
-                _flush_segment(seg_start, seg_prev, active_cnt, official_cnt, min_d, sum_x, sum_y)
+                _flush_segment(seg_start, seg_prev, active_cnt, zone_cnt, min_d, sum_x, sum_y)
                 seg_start = f_val
                 seg_prev = f_val
                 min_d = dist
                 sum_x = mx
                 sum_y = my
                 active_cnt = 1
-                official_cnt = 1 if dist <= official_radius_m else 0
-        _flush_segment(seg_start, seg_prev, active_cnt, official_cnt, min_d, sum_x, sum_y)
+                zone_cnt = 1 if dist <= zone_radius_m else 0
+        _flush_segment(seg_start, seg_prev, active_cnt, zone_cnt, min_d, sum_x, sum_y)
 
     if not candidates:
         return None
 
-    # Yalnızca adaylarda yer alan oyuncular için yumuşatılmış kinematik ve bbox haritasını çıkar
+    # Yalnızca adaylarda yer alan oyuncular için yumuşatılmış kinematik haritasını çıkar
     target_codes: Set[int] = set()
     for c in candidates:
         cc = tid_to_code.get(c["carrier_track_id"], -1)
@@ -1092,15 +819,6 @@ def _prepare_and_scan_candidates(
         thresholds=thresholds,
         reset_frames=reset_frames,
     )
-    bboxes, has_bbox = _build_track_bboxes(
-        df=df,
-        p_idx=p_idx,
-        p_ord=p_ord,
-        p_fids=p_fids,
-        p_tid_codes=p_tid_codes,
-        tid_list=tid_list,
-        target_codes=target_codes,
-    )
 
     completed_passes_by_team: Dict[str, List[int]] = {"Team A": [], "Team B": []}
     for ev in (pass_stats or {}).get("events") or []:
@@ -1113,15 +831,9 @@ def _prepare_and_scan_candidates(
         sig = _evaluate_candidate_signals(
             cand=cand,
             kin=kin,
-            bboxes=bboxes,
-            has_bbox=has_bbox,
             tl_fids=tl_fids,
             tl_bx=tl_bx,
             tl_by=tl_by,
-            tl_clean_tids=tl_clean_tids,
-            tl_clean_teams=tl_clean_teams,
-            completed_passes_by_team=completed_passes_by_team,
-            reset_frames=reset_frames,
             fps=fps_val,
             thresholds=thresholds,
         )
@@ -1129,7 +841,6 @@ def _prepare_and_scan_candidates(
 
     return {
         "candidates": candidates,
-        "has_bbox": has_bbox,
         "tl_fids": tl_fids,
         "tl_clean_teams": tl_clean_teams,
         "completed_passes_by_team": completed_passes_by_team,
@@ -1154,7 +865,7 @@ def _build_event_record(
         "start_time_sec": round(float(s0) / fps_val, 3),
         "end_time_sec": round(float(s1) / fps_val, 3),
         "duration_sec": round(float(s1 - s0 + 1) / fps_val, 2),
-        "active_close_sec": round(float(cand["active_frames"]) / fps_val, 2),
+        "active_close_sec": round(float(cand["active_zone_frames"]) / fps_val, 2),
         "carrier_track_id": cand["carrier_track_id"],
         "carrier_team": cand["carrier_team"],
         "challenger_track_id": cand["challenger_track_id"],
@@ -1164,14 +875,6 @@ def _build_event_record(
         "y": cand["y"],
         "closing_speed_mps": cand["closing_speed_mps"],
         "tangential_speed_mps": cand["tangential_speed_mps"],
-        "reopen_speed_mps": cand["reopen_speed_mps"],
-        "carrier_pre_speed_mps": cand["carrier_pre_speed_mps"],
-        "carrier_speed_drop_mps": cand["carrier_speed_drop_mps"],
-        "carrier_speed_drop_ratio": cand["carrier_speed_drop_ratio"],
-        "carrier_dir_change_deg": cand["carrier_dir_change_deg"],
-        "ball_separated": cand["ball_separated"],
-        "bbox_max_iou": cand["bbox_max_iou"],
-        "impact_signals": list(cand["impact_signals"]),
         "outcome": outcome,
         "winner_team": winner_team,
         "winner_track_id": winner_tid,
@@ -1204,14 +907,12 @@ def compute_ground_duels(
 
     fps_val = float(fps) if fps and fps > 0 else 25.0
     thresholds = _load_duel_thresholds()
-    has_bbox_cols = df is not None and all(col in df.columns for col in _BBOX_COLS)
 
     empty_ok: Dict[str, Any] = {
         "status": "ok",
         "note": _GROUND_DUEL_NOTE_TR,
         "track_id_note": _TRACK_ID_NOTE_TR,
         "thresholds": thresholds,
-        "bbox_available": has_bbox_cols,
         "total_duels": 0,
         "resolved_duels": 0,
         "uncertain_duels": 0,
@@ -1235,7 +936,7 @@ def compute_ground_duels(
         resolved_team_codes=resolved_team_codes,
         resolved_team_list=resolved_team_list,
         thresholds=thresholds,
-        scan_radius_m=thresholds["duel_radius_m"],
+        scan_radius_m=thresholds["duel_proximity_radius_m"],
         scan_min_duration_sec=thresholds["duel_min_duration_sec"],
     )
     if scan is None:
@@ -1243,7 +944,6 @@ def compute_ground_duels(
 
     passing = [c for c in scan["candidates"] if c["is_duel"]]
     if not passing:
-        empty_ok["bbox_available"] = bool(scan["has_bbox"])
         return empty_ok
 
     selected = _resolve_candidate_conflicts(passing, scan["merge_gap_frames"])
@@ -1352,7 +1052,6 @@ def compute_ground_duels(
         "note": _GROUND_DUEL_NOTE_TR,
         "track_id_note": _TRACK_ID_NOTE_TR,
         "thresholds": thresholds,
-        "bbox_available": bool(scan["has_bbox"]),
         "total_duels": total_duels,
         "resolved_duels": resolved_duels,
         "uncertain_duels": uncertain_cnt,
@@ -1394,13 +1093,12 @@ def collect_ground_duel_candidates(
         return {
             "status": official.get("status", "not_calibrated"),
             "thresholds": official.get("thresholds") or _load_duel_thresholds(),
-            "bbox_available": False,
             "candidates": [],
         }
 
     fps_val = float(fps) if fps and fps > 0 else 25.0
     thresholds = official["thresholds"]
-    scan_r = max(float(relaxed_radius_m), thresholds["duel_radius_m"])
+    scan_r = max(float(relaxed_radius_m), thresholds["duel_proximity_radius_m"])
     scan_d = min(float(relaxed_min_duration_sec), thresholds["duel_min_duration_sec"])
 
     official_events = official["events"]
@@ -1428,7 +1126,6 @@ def collect_ground_duel_candidates(
         return {
             "status": "ok",
             "thresholds": thresholds,
-            "bbox_available": bool(official.get("bbox_available", False)),
             "candidates": duel_rows,
         }
 
@@ -1494,7 +1191,6 @@ def collect_ground_duel_candidates(
             "radius_m": scan_r,
             "min_duration_sec": scan_d,
         },
-        "bbox_available": bool(scan["has_bbox"]),
         "duel_count": len(duel_rows),
         "not_duel_count": len(not_duel_rows),
         "candidates": all_rows,
