@@ -190,7 +190,7 @@ def test_r1_config_32_keypoint_template_and_legacy_landmarks():
 
     # Phase A2 sabitleri
     assert config.AUTO_CALIBRATE_PITCH is True
-    assert config.PITCH_CALIBRATION_REFRESH_INTERVAL == 15
+    assert config.PITCH_CALIBRATION_REFRESH_INTERVAL == 40
     assert config.PITCH_CALIBRATION_SMOOTH_FRAMES == 5
     assert config.PITCH_KEYPOINT_CONF_THRESHOLD == pytest.approx(0.50)
     assert config.PITCH_CALIBRATION_MIN_KEYPOINTS == 4
