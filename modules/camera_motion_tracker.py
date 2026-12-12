@@ -45,6 +45,7 @@ SAHNE KESMESİ (SCENE CUT):
 """
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 import sys
@@ -55,6 +56,20 @@ import cv2
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
+
+# Izgara hücrelerindeki goodFeaturesToTrack çağrıları birbirinden bağımsızdır ve
+# OpenCV GIL'i bıraktığı için iş parçacıklarında paralel koşar (sonuç sırası korunur).
+_FEATURE_POOL: Optional[ThreadPoolExecutor] = None
+
+
+def _get_feature_pool() -> ThreadPoolExecutor:
+    global _FEATURE_POOL
+    if _FEATURE_POOL is None:
+        _FEATURE_POOL = ThreadPoolExecutor(
+            max_workers=max(2, min(8, (os.cpu_count() or 2))),
+            thread_name_prefix="cam-feat",
+        )
+    return _FEATURE_POOL
 
 
 class CameraMotionTracker:
@@ -385,8 +400,9 @@ class CameraMotionTracker:
             )
 
         per_cell = max(8, math.ceil(max_corners / float(grid_rows * grid_cols)))
-        collected: List[np.ndarray] = []
+        quality = config.CAMERA_MOTION_QUALITY_LEVEL
 
+        cells: List[Tuple[int, int, tuple]] = []
         for r in range(grid_rows):
             y0 = (r * h) // grid_rows
             y1 = ((r + 1) * h) // grid_rows
@@ -400,18 +416,27 @@ class CameraMotionTracker:
                 cell_mask = mask_flow[y0:y1, x0:x1]
                 if cv2.countNonZero(cell_mask) == 0:
                     continue
-                pts = cv2.goodFeaturesToTrack(
-                    gray_flow[y0:y1, x0:x1],
-                    maxCorners=per_cell,
-                    qualityLevel=config.CAMERA_MOTION_QUALITY_LEVEL,
-                    minDistance=min_dist,
-                    mask=cell_mask,
-                )
-                if pts is not None and len(pts) > 0:
-                    pts = pts.copy()
-                    pts[:, 0, 0] += float(x0)
-                    pts[:, 0, 1] += float(y0)
-                    collected.append(pts)
+                cells.append((x0, y0, np.s_[y0:y1, x0:x1]))
+
+        def _cell_corners(cell):
+            x0, y0, sl = cell
+            pts = cv2.goodFeaturesToTrack(
+                gray_flow[sl],
+                maxCorners=per_cell,
+                qualityLevel=quality,
+                minDistance=min_dist,
+                mask=mask_flow[sl],
+            )
+            if pts is not None and len(pts) > 0:
+                pts = pts.copy()
+                pts[:, 0, 0] += float(x0)
+                pts[:, 0, 1] += float(y0)
+                return pts
+            return None
+
+        collected: List[np.ndarray] = [
+            pts for pts in _get_feature_pool().map(_cell_corners, cells) if pts is not None
+        ]
 
         if collected:
             merged = np.vstack(collected)
