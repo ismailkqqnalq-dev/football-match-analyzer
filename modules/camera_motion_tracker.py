@@ -45,6 +45,7 @@ SAHNE KESMESİ (SCENE CUT):
 """
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 import sys
@@ -55,6 +56,32 @@ import cv2
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
+
+# Izgara hücrelerindeki goodFeaturesToTrack çağrıları birbirinden bağımsızdır ve
+# OpenCV GIL'i bıraktığı için iş parçacıklarında paralel koşar (sonuç sırası korunur).
+_FEATURE_POOL: Optional[ThreadPoolExecutor] = None
+
+
+def _get_feature_pool() -> ThreadPoolExecutor:
+    global _FEATURE_POOL
+    if _FEATURE_POOL is None:
+        _FEATURE_POOL = ThreadPoolExecutor(
+            max_workers=max(2, min(8, (os.cpu_count() or 2))),
+            thread_name_prefix="cam-feat",
+        )
+    return _FEATURE_POOL
+
+
+# update() içindeki bağımsız ön işler (sinyaller, maske, gri kare) ve bir sonraki kare
+# için spekülatif köşe tespiti bu havuzda koşar; iç içe geçmemesi için ayrı havuz.
+_TASK_POOL: Optional[ThreadPoolExecutor] = None
+
+
+def _get_task_pool() -> ThreadPoolExecutor:
+    global _TASK_POOL
+    if _TASK_POOL is None:
+        _TASK_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="cam-task")
+    return _TASK_POOL
 
 
 class CameraMotionTracker:
@@ -326,10 +353,8 @@ class CameraMotionTracker:
             cv2.normalize(self._baseline_hist_hsv, self._baseline_hist_hsv)
 
     # ----------------------------------------------------------------
-    def _get_flow_scale_and_gray(
-        self, gray: np.ndarray
-    ) -> Tuple[np.ndarray, float, float]:
-        h, w = gray.shape[:2]
+    def _flow_size(self, h: int, w: int) -> Optional[Tuple[int, int]]:
+        """Optik akış karesinin (genişlik, yükseklik) boyutu; küçültme yoksa None."""
         cfg_scale = getattr(config, "CAMERA_MOTION_SCALE", None)
         min_width = int(getattr(config, "CAMERA_MOTION_SCALE_MIN_WIDTH", 640))
 
@@ -340,12 +365,36 @@ class CameraMotionTracker:
             scale = scale_val if (0.0 < scale_val < 1.0 and w >= min_width) else 1.0
 
         if scale >= 1.0:
+            return None
+
+        return max(64, int(round(w * scale))), max(48, int(round(h * scale)))
+
+    def _get_flow_scale_and_gray(
+        self, gray: np.ndarray
+    ) -> Tuple[np.ndarray, float, float]:
+        h, w = gray.shape[:2]
+        size = self._flow_size(h, w)
+        if size is None:
             return gray, 1.0, 1.0
 
-        ws = max(64, int(round(w * scale)))
-        hs = max(48, int(round(h * scale)))
+        ws, hs = size
         gray_flow = cv2.resize(gray, (ws, hs), interpolation=cv2.INTER_AREA)
         return gray_flow, float(ws) / float(w), float(hs) / float(h)
+
+    def _build_mask_and_flow_mask(
+        self, frame_shape: Tuple[int, ...], detections: Optional[List[Dict]]
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Tam çözünürlüklü arka plan maskesi ve akış karesine küçültülmüş hali."""
+        mask = self._build_background_mask(frame_shape, detections)
+        h, w = int(frame_shape[0]), int(frame_shape[1])
+        size = self._flow_size(h, w)
+        if size is None:
+            return mask, mask
+        ws, hs = size
+        if ws * 2 == w and hs * 2 == h:
+            # INTER_NEAREST ile tam yarıya küçültme her ikinci piksel örneklemesiyle aynıdır.
+            return mask, np.ascontiguousarray(mask[::2, ::2])
+        return mask, cv2.resize(mask, (ws, hs), interpolation=cv2.INTER_NEAREST)
 
     # ----------------------------------------------------------------
     def _detect_scene_cut(self, prev_gray: np.ndarray, curr_gray: np.ndarray) -> bool:
@@ -385,8 +434,9 @@ class CameraMotionTracker:
             )
 
         per_cell = max(8, math.ceil(max_corners / float(grid_rows * grid_cols)))
-        collected: List[np.ndarray] = []
+        quality = config.CAMERA_MOTION_QUALITY_LEVEL
 
+        cells: List[Tuple[int, int, tuple]] = []
         for r in range(grid_rows):
             y0 = (r * h) // grid_rows
             y1 = ((r + 1) * h) // grid_rows
@@ -400,18 +450,27 @@ class CameraMotionTracker:
                 cell_mask = mask_flow[y0:y1, x0:x1]
                 if cv2.countNonZero(cell_mask) == 0:
                     continue
-                pts = cv2.goodFeaturesToTrack(
-                    gray_flow[y0:y1, x0:x1],
-                    maxCorners=per_cell,
-                    qualityLevel=config.CAMERA_MOTION_QUALITY_LEVEL,
-                    minDistance=min_dist,
-                    mask=cell_mask,
-                )
-                if pts is not None and len(pts) > 0:
-                    pts = pts.copy()
-                    pts[:, 0, 0] += float(x0)
-                    pts[:, 0, 1] += float(y0)
-                    collected.append(pts)
+                cells.append((x0, y0, np.s_[y0:y1, x0:x1]))
+
+        def _cell_corners(cell):
+            x0, y0, sl = cell
+            pts = cv2.goodFeaturesToTrack(
+                gray_flow[sl],
+                maxCorners=per_cell,
+                qualityLevel=quality,
+                minDistance=min_dist,
+                mask=mask_flow[sl],
+            )
+            if pts is not None and len(pts) > 0:
+                pts = pts.copy()
+                pts[:, 0, 0] += float(x0)
+                pts[:, 0, 1] += float(y0)
+                return pts
+            return None
+
+        collected: List[np.ndarray] = [
+            pts for pts in _get_feature_pool().map(_cell_corners, cells) if pts is not None
+        ]
 
         if collected:
             merged = np.vstack(collected)
@@ -1032,20 +1091,17 @@ class CameraMotionTracker:
         self.recovered_this_frame = False
         self.frame_count += 1
 
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        mask = self._build_background_mask(frame.shape, detections)
-        signals = self._compute_frame_signals(frame)
+        pool = _get_task_pool()
+        signals_future = pool.submit(self._compute_frame_signals, frame)
+        mask_future = pool.submit(
+            self._build_mask_and_flow_mask, frame.shape, detections
+        )
 
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray_flow, sx, sy = self._get_flow_scale_and_gray(gray)
-        if (sx, sy) != (1.0, 1.0):
-            mask_flow = cv2.resize(
-                mask,
-                (gray_flow.shape[1], gray_flow.shape[0]),
-                interpolation=cv2.INTER_NEAREST,
-            )
-        else:
-            mask_flow = mask
         scale_avg = 0.5 * (sx + sy)
+        mask, mask_flow = mask_future.result()
+        signals = signals_future.result()
 
         # --- İlk kare: ana referans çapası ve Pinned Keyframe 0 ---
         if self.prev_gray is None:
@@ -1177,6 +1233,12 @@ class CameraMotionTracker:
             )
             self._prev_flow_scale = (sx, sy)
 
+        # Bir sonraki karenin takip noktaları (bu karenin köşeleri) akış/RANSAC ile
+        # aynı anda aranır; sonuç yalnızca ihtiyaç duyulduğunda beklenir.
+        features_future = pool.submit(
+            self._detect_features, gray_flow, mask_flow, scale_avg
+        )
+
         min_tracked = int(config.CAMERA_MOTION_MIN_TRACKED_POINTS)
         max_lost = int(getattr(config, "CAMERA_MAX_CONSECUTIVE_LOST_FRAMES", 15))
 
@@ -1195,9 +1257,7 @@ class CameraMotionTracker:
                     self.cumulative_matrix = recovered_m
                     self.tracking_lost = False
                     self.consecutive_lost_frames = 0
-                    self.prev_points = self._detect_features(
-                        gray_flow, mask_flow, scale_avg
-                    )
+                    self.prev_points = features_future.result()
                     self._store_prev_signals(
                         gray, gray_flow, (sx, sy), signals, reset_baseline=True
                     )
@@ -1205,7 +1265,7 @@ class CameraMotionTracker:
                 self._invalidate_anchor(gray, gray_flow, (sx, sy), signals)
                 return None
 
-            self.prev_points = self._detect_features(gray_flow, mask_flow, scale_avg)
+            self.prev_points = features_future.result()
             self._store_prev_signals(
                 gray, gray_flow, (sx, sy), signals, reset_baseline=False
             )
@@ -1354,7 +1414,7 @@ class CameraMotionTracker:
             self._maybe_insert_keyframe(gray, mask, frame.shape, pinned=False)
 
         self._update_baseline_ema(signals, corr_min, corr_baseline_min, inlier_ratio)
-        self.prev_points = self._detect_features(gray_flow, mask_flow, scale_avg)
+        self.prev_points = features_future.result()
         self._store_prev_signals(
             gray, gray_flow, (sx, sy), signals, reset_baseline=False
         )
