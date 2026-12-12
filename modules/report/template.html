@@ -698,6 +698,23 @@
         </div>
         <div id="summary-duels-note" class="note-box" style="display:none;"></div>
       </div>
+      <div id="summary-carries-block" style="display:none; margin-top:14px;">
+        <h3>Top Taşıma (Yaklaşık)</h3>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Metrik</th>
+                <th id="carry-th-a">Takım A</th>
+                <th id="carry-th-b">Takım B</th>
+              </tr>
+            </thead>
+            <tbody id="summary-carries-tbody"></tbody>
+          </table>
+        </div>
+        <div id="summary-carries-coverage" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
+        <div id="summary-carries-note" class="note-box" style="display:none;"></div>
+      </div>
       <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
         <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
         <div id="manual-summary-rows"></div>
@@ -1457,6 +1474,40 @@
           dNote.style.display = "block";
           dNote.textContent = duelsData.note;
         }
+      }
+    }
+  }
+
+  // Top tasima (yaklasik): takim bazinda tablo
+  const carryData = DATA.ball_carries || null;
+  if (carryData && carryData.status === "ok" && carryData.team_stats) {
+    const cBlock = document.getElementById("summary-carries-block");
+    const cBody = document.getElementById("summary-carries-tbody");
+    if (cBlock && cBody) {
+      cBlock.style.display = "block";
+      document.getElementById("carry-th-a").textContent = TEAM_NAMES["Team A"];
+      document.getElementById("carry-th-b").textContent = TEAM_NAMES["Team B"];
+      const ca = carryData.team_stats["Team A"] || {};
+      const cb = carryData.team_stats["Team B"] || {};
+      [
+        ["Taşıma", fmtMetric(ca.carries, "", 0), fmtMetric(cb.carries, "", 0)],
+        ["Toplam Taşıma Mesafesi", fmtMetric(ca.total_distance_m, " m", 1), fmtMetric(cb.total_distance_m, " m", 1)],
+        ["Ortalama Taşıma Mesafesi", fmtMetric(ca.avg_distance_m, " m", 1), fmtMetric(cb.avg_distance_m, " m", 1)],
+        ["Progresif Taşıma", fmtMetric(ca.progressive_carries, "", 0), fmtMetric(cb.progressive_carries, "", 0)],
+        ["Son 1/3'e Taşıma", fmtMetric(ca.final_third_carries, "", 0), fmtMetric(cb.final_third_carries, "", 0)],
+        ["Ceza Sahasına Taşıma", fmtMetric(ca.box_carries, "", 0), fmtMetric(cb.box_carries, "", 0)],
+      ].forEach(function (r) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td>" + r[0] + "</td><td>" + r[1] + "</td><td>" + r[2] + "</td>";
+        cBody.appendChild(tr);
+      });
+      if (carryData.coverage && carryData.coverage.note) {
+        document.getElementById("summary-carries-coverage").textContent = "Kapsam: " + carryData.coverage.note;
+      }
+      if (carryData.note) {
+        const cNote = document.getElementById("summary-carries-note");
+        cNote.style.display = "block";
+        cNote.textContent = carryData.note;
       }
     }
   }
