@@ -590,24 +590,42 @@ class PerspectiveTransformer:
             margin_m = float(getattr(config, "BALL_OFF_PITCH_REJECT_MARGIN_M", -1.0))
         if margin_m < 0 or not self.is_calibrated:
             return detections
-        balls = [d for d in detections if d.get("class_name") == config.BALL_CLASS_NAME]
-        if not balls:
+        positions = self.ball_pitch_positions(detections, camera_motion_matrix=camera_motion_matrix)
+        if not positions:
             return detections
-
-        probes = [{"bbox": d.get("bbox")} for d in balls]
-        self.add_pitch_coordinates(probes, camera_motion_matrix=camera_motion_matrix)
         length = float(config.PITCH_LENGTH_M)
         width = float(config.PITCH_WIDTH_M)
-        rejected = set()
-        for det, probe in zip(balls, probes):
-            px, py = probe.get("pitch_x"), probe.get("pitch_y")
-            if px is None or py is None:
-                continue
-            if not (-margin_m <= px <= length + margin_m and -margin_m <= py <= width + margin_m):
-                rejected.add(id(det))
+        rejected = {
+            key for key, (px, py) in positions.items()
+            if not (-margin_m <= px <= length + margin_m and -margin_m <= py <= width + margin_m)
+        }
         if not rejected:
             return detections
         return [d for d in detections if id(d) not in rejected]
+
+    def ball_pitch_positions(
+        self,
+        detections: List[Dict],
+        camera_motion_matrix: Optional[np.ndarray] = None,
+    ) -> Dict[int, Tuple[float, float]]:
+        """
+        Top tespitlerinin saha (metre) konumlarını {id(tespit): (x, y)} olarak döndürür.
+        Kalibrasyon yoksa ya da konum hesaplanamazsa o tespit sözlükte yer almaz.
+        Girdi tespitlerine alan eklemez.
+        """
+        if not self.is_calibrated:
+            return {}
+        balls = [d for d in detections if d.get("class_name") == config.BALL_CLASS_NAME]
+        if not balls:
+            return {}
+        probes = [{"bbox": d.get("bbox")} for d in balls]
+        self.add_pitch_coordinates(probes, camera_motion_matrix=camera_motion_matrix)
+        out: Dict[int, Tuple[float, float]] = {}
+        for det, probe in zip(balls, probes):
+            px, py = probe.get("pitch_x"), probe.get("pitch_y")
+            if px is not None and py is not None:
+                out[id(det)] = (float(px), float(py))
+        return out
 
     # ----------------------------------------------------------------
     def _get_static_pitch_canvas(

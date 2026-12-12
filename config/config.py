@@ -208,6 +208,12 @@ BALL_INTERPOLATE_MAX_GAP = 15
 # Saha çizgisinin bu kadar metre ötesine düşen top adayları takipçiye verilmez
 # (kale arkasındaki sabit beyaz işaret gerçek topu çalıyordu). Negatif = kapalı.
 BALL_OFF_PITCH_REJECT_MARGIN_M = 1.5
+# Fiziksel ulaşılabilirlik kapısı (modules/ball_gate.py): son gerçek top konumundan
+# geçen sürede en fazla bu hızla (+ pay) gidilebilecek mesafenin dışındaki adaylar elenir.
+# Top bu süreden uzun görülmezse kapı açılır (her yerde yeniden arama). 0 = kapalı.
+BALL_GATE_MAX_SPEED_MPS = 35.0
+BALL_GATE_MARGIN_M = 3.0
+BALL_GATE_REACQUIRE_SEC = 1.0
 
 # ------------------------------------------------------------------
 # TAKIM SINIFLANDIRMA (K-MEANS) AYARLARI

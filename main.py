@@ -36,6 +36,7 @@ from config import config
 from modules.video_processor import VideoProcessor
 from modules.detector import ObjectDetector
 from modules.tracker import PlayerTracker, BallTracker
+from modules.ball_gate import BallPlausibilityGate
 from modules.team_classifier import TeamClassifier
 from modules.perspective_transformer import PerspectiveTransformer
 from modules.camera_motion_tracker import CameraMotionTracker
@@ -239,6 +240,7 @@ def main():
         cal_start_frame = int(getattr(config, "CALIBRATION_FRAME_INDEX", 0)) // frame_step
         if hybrid_calibrator is not None:
             hybrid_calibrator.set_fps(effective_fps)
+        ball_gate = BallPlausibilityGate(fps=effective_fps)
         exporter = DataExporter(
             fps=effective_fps,
             output_dir=export_dir,
@@ -272,17 +274,24 @@ def main():
                         player_tracker.on_scene_cut()
                     if hasattr(ball_tracker, "on_scene_cut"):
                         ball_tracker.on_scene_cut()
+                    ball_gate.reset()
 
                 # 2) Oyuncu/hakem/kaleci tespitlerine kalıcı track_id ata -- Adım 3
                 tracked_players = player_tracker.update(raw_detections, frame)
 
                 # 3) Topu sönümlenen hızlı tekil takipçiyle izle -- Adım 3
                 #    Saha dışına düşen sahte top adayları (ör. kale arkası işaret) takipçiye girmez
-                ball_inputs = (
-                    transformer.drop_off_pitch_balls(raw_detections, camera_motion_matrix=motion_matrix)
-                    if motion_matrix is not None
-                    else raw_detections
-                )
+                #    ve son gerçek top konumundan fiziksel olarak ulaşılamayan adaylar (sahte sıçrama) elenir
+                if motion_matrix is not None:
+                    ball_inputs = transformer.drop_off_pitch_balls(raw_detections, camera_motion_matrix=motion_matrix)
+                    ball_inputs = ball_gate.filter(
+                        ball_inputs,
+                        transformer.ball_pitch_positions(ball_inputs, camera_motion_matrix=motion_matrix),
+                        frame_idx,
+                    )
+                else:
+                    ball_inputs = raw_detections
+                    ball_gate.reset()
                 tracked_ball = ball_tracker.update(ball_inputs, frame_shape=frame.shape)
 
                 # 4) Oyuncu + top listelerini birleştir
@@ -299,6 +308,7 @@ def main():
                 else:
                     for det in all_tracked:
                         det["pitch_x"], det["pitch_y"], det["on_pitch"] = None, None, None
+                ball_gate.update(tracked_ball, frame_idx)
 
                 # 6) Forma rengine göre Takım A / Takım B / Hakem / Kaleci ata -- Adım 4
                 team_classifier.assign_teams(tracked_players, frame)
