@@ -102,12 +102,13 @@ sonuçlarını birlikte ölçer; `--baseline` ile önceki çalıştırmayla yan 
 python utils/benchmark_validation.py --run-dir $env:TEMP\run_yeni --baseline $env:TEMP\run_eski\benchmark.json
 ```
 
-### Tek dokunuş (yön kırılması) pas kuralı — opsiyonel, varsayılan KAPALI
+### Tek dokunuş (yön kırılması) pas kuralı — varsayılan AÇIK
 Top bir oyuncunun yakınında yön değiştiriyorsa (en çok 2 m, en az 25°, iki yanda da en az
 2,5 m/sn) 5 karelik sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır; A→B→C
 zinciri 2 pas olur ve bu paslar olayda `detection: "direction_break"` ile işaretlenir.
-Eşikler `config.PASS_DIRECTION_BREAK_*` altındadır. Faz V etiketleri yapay zekâ etiketli
-olduğundan kural, insan etiketiyle ölçülmeden açılmamalıdır:
+Eşikler `config.PASS_DIRECTION_BREAK_*` altındadır. Kural 10 dakikalık maçta 32 adayın insan
+etiketiyle ölçülerek açıldı (kural kapalı F1 0,42 → açık 0,76; `direction_break` adaylarının 9/10'u
+gerçek pas). Kapatmak için `PASS_DIRECTION_BREAK_ENABLED = False`. Yeni maçta yeniden ölçmek için:
 ```powershell
 python utils/export_pass_candidates.py --run-dir $env:TEMP\run_x --out $env:TEMP\pass_v2\pass_candidates.csv
 # CSV'de human_label sütununu videoya bakıp evet/hayır doldurun, sonra:

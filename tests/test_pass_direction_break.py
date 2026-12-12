@@ -81,7 +81,7 @@ def _scene(b_x: float = 40.0, b_y: float = 30.3, turn: bool = True, predicted_ap
 
 
 def _run(df: pd.DataFrame, enabled: bool):
-    old = getattr(config, "PASS_DIRECTION_BREAK_ENABLED", False)
+    old = getattr(config, "PASS_DIRECTION_BREAK_ENABLED", True)
     config.PASS_DIRECTION_BREAK_ENABLED = enabled
     try:
         an = MatchAnalyzer(df=df, fps=FPS)
@@ -96,8 +96,8 @@ def _ev(ps):
     return [(e["event_type"], e["from_track_id"], e["to_track_id"], e["start_frame"], e["end_frame"]) for e in ps["events"]]
 
 
-def test_default_config_is_off():
-    assert config.PASS_DIRECTION_BREAK_ENABLED is False
+def test_default_config_is_on():
+    assert config.PASS_DIRECTION_BREAK_ENABLED is True
 
 
 def test_disabled_output_identical_to_old_code():
@@ -108,12 +108,12 @@ def test_disabled_output_identical_to_old_code():
     assert ps["total_completed_passes"] == 1
 
 
-def test_disabled_equals_default_config_run():
+def test_enabled_equals_default_config_run():
     df = _scene()
-    an = MatchAnalyzer(df=df, fps=FPS)  # config varsayılanı (kapalı)
+    an = MatchAnalyzer(df=df, fps=FPS)  # config varsayılanı (açık)
     tl0, _ = an.compute_possession()
     ps0 = an.detect_passes(tl0)
-    _, tl1, ps1 = _run(df, enabled=False)
+    _, tl1, ps1 = _run(df, enabled=True)
     pd.testing.assert_frame_equal(tl0, tl1)
     assert ps0 == ps1
 
