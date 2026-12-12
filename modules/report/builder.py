@@ -217,6 +217,23 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
             "note": "İkili mücadele verisi üretilmemiş.",
         }
 
+    carries_raw = analytics.get("ball_carries")
+    if isinstance(carries_raw, dict):
+        ball_carries_payload = {
+            "status": carries_raw.get("status"),
+            "approximate": True,
+            "note": carries_raw.get("note"),
+            "player_id_note": carries_raw.get("player_id_note"),
+            "coverage": carries_raw.get("coverage") or {},
+            "team_stats": carries_raw.get("team_stats") or {},
+            "player_stats": (carries_raw.get("player_stats") or [])[:10],
+        }
+    else:
+        ball_carries_payload = {
+            "status": "not_available",
+            "note": "Top taşıma verisi üretilmemiş.",
+        }
+
     cal_meta = _extract_calibration_meta(run_dir)
 
     manual_events_payload: Dict[str, Any] = {
@@ -274,6 +291,7 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
         "advanced_passing": advanced_passing_payload,
         "pressing": pressing_payload,
         "ground_duels": ground_duels_payload,
+        "ball_carries": ball_carries_payload,
         "team_shape": _compact_team_shape(analytics.get("team_shape") or {}),
         "xt_summary": _extract_xt_summary(run_dir),
         "manual_events": manual_events_payload,

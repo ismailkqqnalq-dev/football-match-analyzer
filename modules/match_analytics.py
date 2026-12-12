@@ -38,6 +38,7 @@ from modules.analytics_common import (
     _compact_bool_series,
     _encode_clean_strings,
 )
+from modules.carry_stats import compute_ball_carries as _compute_ball_carries_fn
 from modules.duel_stats import compute_ground_duels as _compute_ground_duels_fn
 from modules.pitch_orientation import (
     compute_ball_kinematic_filter,
@@ -1977,6 +1978,29 @@ class MatchAnalyzer:
         )
 
     # ----------------------------------------------------------------
+    def compute_ball_carries(
+        self,
+        timeline_df: Optional[pd.DataFrame],
+        pass_stats: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Sahiplik periyotlarından yaklaşık top taşıma (carry) istatistiklerini hesaplar."""
+        if not self.is_calibrated:
+            return _compute_ball_carries_fn(None, None, self.fps, is_calibrated=False)
+        spells = self._extract_spells(timeline_df) if timeline_df is not None else []
+        _, _, halves = self._get_resolved_teams_and_halves(use_calibrated=True)
+        kin = self._last_kinematic_info
+        return _compute_ball_carries_fn(
+            timeline_df,
+            spells,
+            self.fps,
+            is_calibrated=True,
+            attack_dir_fn=lambda team, frame: self._resolve_attack_dir_for_frame(halves, team, int(frame)),
+            pass_events=(pass_stats or {}).get("events"),
+            discontinuity_starts=kin["discontinuity_starts"] if kin is not None else None,
+            discontinuity_ends=kin["discontinuity_ends"] if kin is not None else None,
+        )
+
+    # ----------------------------------------------------------------
     def export_all(
         self,
         output_dir: Optional[str] = None,
@@ -1999,6 +2023,7 @@ class MatchAnalyzer:
             is_calibrated=self.is_calibrated,
         )
         ground_duels_stats = self.compute_ground_duels(timeline_df, pass_stats=pass_stats)
+        ball_carries_stats = self.compute_ball_carries(timeline_df, pass_stats=pass_stats)
 
         if not self.is_calibrated and not self.allow_pixel_fallback:
             heatmaps: Dict[str, Any] = {"status": "requires_calibration"}
@@ -2025,6 +2050,7 @@ class MatchAnalyzer:
             "advanced_passing": advanced_passing,
             "pressing": pressing_stats,
             "ground_duels": ground_duels_stats,
+            "ball_carries": ball_carries_stats,
             "team_shape": team_shape,
             "heatmaps": heatmaps,
             "calibration_notice": cal_notice,
