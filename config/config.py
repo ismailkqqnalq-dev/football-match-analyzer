@@ -641,9 +641,9 @@ PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
-# VARSAYILAN KAPALI: Faz V etiketleri yapay zekâ etiketli; insan etiketiyle ölçülmeden açılmaz.
-# Ölçüm için `python utils/export_pass_candidates.py --run-dir ...` ile aday listesi üretilir.
-PASS_DIRECTION_BREAK_ENABLED = False
+# VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas
+# (kural kapalı F1 0,42 -> açık 0,76). Ölçüm: `python utils/export_pass_candidates.py --evaluate <etiketli csv>`.
+PASS_DIRECTION_BREAK_ENABLED = True
 PASS_DIRECTION_BREAK_MAX_DIST_M = 2.0           # Dokunuş anında top-oyuncu en çok bu kadar yakın (m)
 PASS_DIRECTION_BREAK_MIN_ANGLE_DEG = 25.0       # Gelen/giden top yönü arasındaki en az kırılma (derece)
 PASS_DIRECTION_BREAK_MIN_BALL_SPEED_MPS = 2.5   # Kırılmadan önce ve sonra topun en az hızı (m/sn)
