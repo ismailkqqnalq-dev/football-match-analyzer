@@ -353,10 +353,8 @@ class CameraMotionTracker:
             cv2.normalize(self._baseline_hist_hsv, self._baseline_hist_hsv)
 
     # ----------------------------------------------------------------
-    def _get_flow_scale_and_gray(
-        self, gray: np.ndarray
-    ) -> Tuple[np.ndarray, float, float]:
-        h, w = gray.shape[:2]
+    def _flow_size(self, h: int, w: int) -> Optional[Tuple[int, int]]:
+        """Optik akış karesinin (genişlik, yükseklik) boyutu; küçültme yoksa None."""
         cfg_scale = getattr(config, "CAMERA_MOTION_SCALE", None)
         min_width = int(getattr(config, "CAMERA_MOTION_SCALE_MIN_WIDTH", 640))
 
@@ -367,12 +365,36 @@ class CameraMotionTracker:
             scale = scale_val if (0.0 < scale_val < 1.0 and w >= min_width) else 1.0
 
         if scale >= 1.0:
+            return None
+
+        return max(64, int(round(w * scale))), max(48, int(round(h * scale)))
+
+    def _get_flow_scale_and_gray(
+        self, gray: np.ndarray
+    ) -> Tuple[np.ndarray, float, float]:
+        h, w = gray.shape[:2]
+        size = self._flow_size(h, w)
+        if size is None:
             return gray, 1.0, 1.0
 
-        ws = max(64, int(round(w * scale)))
-        hs = max(48, int(round(h * scale)))
+        ws, hs = size
         gray_flow = cv2.resize(gray, (ws, hs), interpolation=cv2.INTER_AREA)
         return gray_flow, float(ws) / float(w), float(hs) / float(h)
+
+    def _build_mask_and_flow_mask(
+        self, frame_shape: Tuple[int, ...], detections: Optional[List[Dict]]
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Tam çözünürlüklü arka plan maskesi ve akış karesine küçültülmüş hali."""
+        mask = self._build_background_mask(frame_shape, detections)
+        h, w = int(frame_shape[0]), int(frame_shape[1])
+        size = self._flow_size(h, w)
+        if size is None:
+            return mask, mask
+        ws, hs = size
+        if ws * 2 == w and hs * 2 == h:
+            # INTER_NEAREST ile tam yarıya küçültme her ikinci piksel örneklemesiyle aynıdır.
+            return mask, np.ascontiguousarray(mask[::2, ::2])
+        return mask, cv2.resize(mask, (ws, hs), interpolation=cv2.INTER_NEAREST)
 
     # ----------------------------------------------------------------
     def _detect_scene_cut(self, prev_gray: np.ndarray, curr_gray: np.ndarray) -> bool:
@@ -1071,20 +1093,14 @@ class CameraMotionTracker:
 
         pool = _get_task_pool()
         signals_future = pool.submit(self._compute_frame_signals, frame)
-        mask_future = pool.submit(self._build_background_mask, frame.shape, detections)
+        mask_future = pool.submit(
+            self._build_mask_and_flow_mask, frame.shape, detections
+        )
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray_flow, sx, sy = self._get_flow_scale_and_gray(gray)
-        mask = mask_future.result()
-        if (sx, sy) != (1.0, 1.0):
-            mask_flow = cv2.resize(
-                mask,
-                (gray_flow.shape[1], gray_flow.shape[0]),
-                interpolation=cv2.INTER_NEAREST,
-            )
-        else:
-            mask_flow = mask
         scale_avg = 0.5 * (sx + sy)
+        mask, mask_flow = mask_future.result()
         signals = signals_future.result()
 
         # --- İlk kare: ana referans çapası ve Pinned Keyframe 0 ---
