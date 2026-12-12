@@ -1217,6 +1217,12 @@ class CameraMotionTracker:
             )
             self._prev_flow_scale = (sx, sy)
 
+        # Bir sonraki karenin takip noktaları (bu karenin köşeleri) akış/RANSAC ile
+        # aynı anda aranır; sonuç yalnızca ihtiyaç duyulduğunda beklenir.
+        features_future = pool.submit(
+            self._detect_features, gray_flow, mask_flow, scale_avg
+        )
+
         min_tracked = int(config.CAMERA_MOTION_MIN_TRACKED_POINTS)
         max_lost = int(getattr(config, "CAMERA_MAX_CONSECUTIVE_LOST_FRAMES", 15))
 
@@ -1235,9 +1241,7 @@ class CameraMotionTracker:
                     self.cumulative_matrix = recovered_m
                     self.tracking_lost = False
                     self.consecutive_lost_frames = 0
-                    self.prev_points = self._detect_features(
-                        gray_flow, mask_flow, scale_avg
-                    )
+                    self.prev_points = features_future.result()
                     self._store_prev_signals(
                         gray, gray_flow, (sx, sy), signals, reset_baseline=True
                     )
@@ -1245,7 +1249,7 @@ class CameraMotionTracker:
                 self._invalidate_anchor(gray, gray_flow, (sx, sy), signals)
                 return None
 
-            self.prev_points = self._detect_features(gray_flow, mask_flow, scale_avg)
+            self.prev_points = features_future.result()
             self._store_prev_signals(
                 gray, gray_flow, (sx, sy), signals, reset_baseline=False
             )
@@ -1394,7 +1398,7 @@ class CameraMotionTracker:
             self._maybe_insert_keyframe(gray, mask, frame.shape, pinned=False)
 
         self._update_baseline_ema(signals, corr_min, corr_baseline_min, inlier_ratio)
-        self.prev_points = self._detect_features(gray_flow, mask_flow, scale_avg)
+        self.prev_points = features_future.result()
         self._store_prev_signals(
             gray, gray_flow, (sx, sy), signals, reset_baseline=False
         )
