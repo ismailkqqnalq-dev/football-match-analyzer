@@ -747,6 +747,29 @@ PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO = 0.25
 
 
 # ------------------------------------------------------------------
+# TOP TAŞIMA (BALL CARRY — YAKLAŞIK) EŞİKLERİ
+# ------------------------------------------------------------------
+# Taşıma: oyuncunun topu kontrol ettiği kesintisiz süre içinde topun başlangıç ve bitiş
+# konumu arasındaki net ilerleme. Top verisi gürültülü olduğundan aşağıdaki filtreler
+# olanaksız "taşımaları" (topun 1-3 karede onlarca metre sıçraması) eler.
+# Bir taşımanın sayılması için topun en az bu kadar (metre) ilerlemesi gerekir.
+CARRY_MIN_DISTANCE_M = 3.0
+# Taşımanın en az süresi (sn); daha kısa temas bir taşıma değil, tek dokunuş sayılır.
+CARRY_MIN_DURATION_SEC = 0.5
+# Oyuncu koşu hızı tavanı (m/sn); net mesafe/süre bunu aşarsa top sıçraması sayılıp elenir.
+CARRY_MAX_SPEED_MPS = 10.0
+# Aynı oyuncunun kontrol kareleri arasında bu süreyi (sn) aşan boşluk taşımayı böler
+# (topun oyuncudan koptuğu an; sonraki temas yeni taşımadır).
+CARRY_MAX_CONTROL_GAP_SEC = 0.5
+# Kontrol kareleri arasında tek adımda bu kadar (m) veya fazla sıçrayan ve hız tavanını
+# aşan top konumu taşımanın içinde sahte nokta sayılır; taşıma sıçrama olarak elenir.
+CARRY_JUMP_MIN_STEP_M = 5.0
+# Progresif taşıma: rakip kale merkezine olan mesafeyi en az bu oranda azaltan taşıma.
+# Progresif pas ile tutarlı olması için aynı sabite bağlanır.
+CARRY_PROGRESSIVE_GOAL_DIST_REDUCTION_RATIO = PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO
+
+
+# ------------------------------------------------------------------
 # YERDEN İKİLİ MÜCADELE (GROUND DUEL — YAKLAŞIK) EŞİKLERİ
 # ------------------------------------------------------------------
 # Kural dört kapıdan oluşur (tümü birlikte sağlanmalı): temas mesafesi, yakınlık bölgesinde
