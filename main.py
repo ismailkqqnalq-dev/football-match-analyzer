@@ -277,7 +277,13 @@ def main():
                 tracked_players = player_tracker.update(raw_detections, frame)
 
                 # 3) Topu sönümlenen hızlı tekil takipçiyle izle -- Adım 3
-                tracked_ball = ball_tracker.update(raw_detections, frame_shape=frame.shape)
+                #    Saha dışına düşen sahte top adayları (ör. kale arkası işaret) takipçiye girmez
+                ball_inputs = (
+                    transformer.drop_off_pitch_balls(raw_detections, camera_motion_matrix=motion_matrix)
+                    if motion_matrix is not None
+                    else raw_detections
+                )
+                tracked_ball = ball_tracker.update(ball_inputs, frame_shape=frame.shape)
 
                 # 4) Oyuncu + top listelerini birleştir
                 all_tracked = tracked_players.copy()
