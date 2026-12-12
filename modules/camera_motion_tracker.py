@@ -72,6 +72,18 @@ def _get_feature_pool() -> ThreadPoolExecutor:
     return _FEATURE_POOL
 
 
+# update() içindeki bağımsız ön işler (sinyaller, maske, gri kare) ve bir sonraki kare
+# için spekülatif köşe tespiti bu havuzda koşar; iç içe geçmemesi için ayrı havuz.
+_TASK_POOL: Optional[ThreadPoolExecutor] = None
+
+
+def _get_task_pool() -> ThreadPoolExecutor:
+    global _TASK_POOL
+    if _TASK_POOL is None:
+        _TASK_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="cam-task")
+    return _TASK_POOL
+
+
 class CameraMotionTracker:
     """
     Optical flow ile kare-kare kamera hareketini tahmin edip, kalibrasyon
@@ -1057,11 +1069,13 @@ class CameraMotionTracker:
         self.recovered_this_frame = False
         self.frame_count += 1
 
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        mask = self._build_background_mask(frame.shape, detections)
-        signals = self._compute_frame_signals(frame)
+        pool = _get_task_pool()
+        signals_future = pool.submit(self._compute_frame_signals, frame)
+        mask_future = pool.submit(self._build_background_mask, frame.shape, detections)
 
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray_flow, sx, sy = self._get_flow_scale_and_gray(gray)
+        mask = mask_future.result()
         if (sx, sy) != (1.0, 1.0):
             mask_flow = cv2.resize(
                 mask,
@@ -1071,6 +1085,7 @@ class CameraMotionTracker:
         else:
             mask_flow = mask
         scale_avg = 0.5 * (sx + sy)
+        signals = signals_future.result()
 
         # --- İlk kare: ana referans çapası ve Pinned Keyframe 0 ---
         if self.prev_gray is None:
