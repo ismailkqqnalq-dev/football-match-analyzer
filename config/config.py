@@ -205,6 +205,9 @@ BALL_MAX_MISSING_FRAMES = 15  # top bu kadar karede tespit edilmezse "kayıp" sa
 BALL_VELOCITY_DAMPING = 0.85
 BALL_MAX_VELOCITY_PX_PER_FRAME = 150.0
 BALL_INTERPOLATE_MAX_GAP = 15
+# Saha çizgisinin bu kadar metre ötesine düşen top adayları takipçiye verilmez
+# (kale arkasındaki sabit beyaz işaret gerçek topu çalıyordu). Negatif = kapalı.
+BALL_OFF_PITCH_REJECT_MARGIN_M = 1.5
 
 # ------------------------------------------------------------------
 # TAKIM SINIFLANDIRMA (K-MEANS) AYARLARI

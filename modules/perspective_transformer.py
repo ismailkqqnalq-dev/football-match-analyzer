@@ -574,6 +574,42 @@ class PerspectiveTransformer:
         return detections
 
     # ----------------------------------------------------------------
+    def drop_off_pitch_balls(
+        self,
+        detections: List[Dict],
+        camera_motion_matrix: Optional[np.ndarray] = None,
+        margin_m: Optional[float] = None,
+    ) -> List[Dict]:
+        """
+        Saha çizgisinin margin_m metreden ötesine düşen TOP tespitlerini listeden çıkarır
+        (ör. kale arkasındaki sabit beyaz işaretin "top" sanılması). Diğer sınıflar ve
+        saha konumu hesaplanamayan toplar aynen kalır. Kalibrasyon yoksa veya margin_m < 0
+        ise liste değiştirilmeden döner. Girdi tespitlerine alan eklemez.
+        """
+        if margin_m is None:
+            margin_m = float(getattr(config, "BALL_OFF_PITCH_REJECT_MARGIN_M", -1.0))
+        if margin_m < 0 or not self.is_calibrated:
+            return detections
+        balls = [d for d in detections if d.get("class_name") == config.BALL_CLASS_NAME]
+        if not balls:
+            return detections
+
+        probes = [{"bbox": d.get("bbox")} for d in balls]
+        self.add_pitch_coordinates(probes, camera_motion_matrix=camera_motion_matrix)
+        length = float(config.PITCH_LENGTH_M)
+        width = float(config.PITCH_WIDTH_M)
+        rejected = set()
+        for det, probe in zip(balls, probes):
+            px, py = probe.get("pitch_x"), probe.get("pitch_y")
+            if px is None or py is None:
+                continue
+            if not (-margin_m <= px <= length + margin_m and -margin_m <= py <= width + margin_m):
+                rejected.add(id(det))
+        if not rejected:
+            return detections
+        return [d for d in detections if id(d) not in rejected]
+
+    # ----------------------------------------------------------------
     def _get_static_pitch_canvas(
         self,
         w: int,
