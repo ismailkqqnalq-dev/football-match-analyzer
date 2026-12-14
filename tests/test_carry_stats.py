@@ -364,7 +364,7 @@ def _calibrated_dribble_rows(fps=25.0, n_frames=100):
     return rows
 
 
-def test_match_analyzer_export_all_and_report(tmp_path):
+def test_match_analyzer_export_all_and_report(tmp_path, monkeypatch):
     # Kalibrasyonsuz: sayı uydurulmaz
     ma_dir = tmp_path / "ma_run"
     summary = MatchAnalyzer(pd.DataFrame(), fps=25.0).export_all(
@@ -388,6 +388,12 @@ def test_match_analyzer_export_all_and_report(tmp_path):
     assert bc["team_stats"]["Team B"]["avg_distance_m"] is None
     assert bc["player_stats"][0]["track_id"] == "A1"
 
+    # Varsayılan: tablo doğrulanana kadar raporda kapalı
+    assert config.CARRY_REPORT_ENABLED is False
+    off = build_report_payload(str(cal_dir))
+    assert off["ball_carries"]["status"] == "disabled"
+
+    monkeypatch.setattr(config, "CARRY_REPORT_ENABLED", True)
     payload = build_report_payload(str(cal_dir))
     assert payload["ball_carries"]["status"] == "ok"
     assert payload["ball_carries"]["approximate"] is True
@@ -403,7 +409,8 @@ def test_match_analyzer_export_all_and_report(tmp_path):
     assert "http://" not in html_text.lower() and "https://" not in html_text.lower()
 
 
-def test_report_without_ball_carries_key_does_not_break(tmp_path):
+def test_report_without_ball_carries_key_does_not_break(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CARRY_REPORT_ENABLED", True)
     run_dir = tmp_path / "legacy"
     run_dir.mkdir()
     (run_dir / "match_analytics_summary.json").write_text(

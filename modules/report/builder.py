@@ -218,7 +218,12 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
         }
 
     carries_raw = analytics.get("ball_carries")
-    if isinstance(carries_raw, dict):
+    if not getattr(config, "CARRY_REPORT_ENABLED", False):
+        ball_carries_payload = {
+            "status": "disabled",
+            "note": "Top taşıma metriği doğrulanana kadar raporda gösterilmiyor.",
+        }
+    elif isinstance(carries_raw, dict):
         ball_carries_payload = {
             "status": carries_raw.get("status"),
             "approximate": True,
