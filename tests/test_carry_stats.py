@@ -422,7 +422,85 @@ def test_report_without_ball_carries_key_does_not_break(tmp_path):
 
 
 # ------------------------------------------------------------------
-# 8. Aday dışa aktarma aracı
+# 8. Top-oyuncu birlikte ilerleme (co-move) kuralı
+# ------------------------------------------------------------------
+
+def _tracking(ball_path, player_path, cls="player", track="7"):
+    """Her kare için gerçek top tespiti + oyuncunun ayak noktası içeren ham izleme verisi."""
+    rows = []
+    for i, ((bx, by), (px, py)) in enumerate(zip(ball_path, player_path)):
+        rows.append({"frame_idx": i, "track_id": "ball", "class_name": "ball",
+                     "is_predicted": False, "pitch_x": bx, "pitch_y": by})
+        rows.append({"frame_idx": i, "track_id": track, "class_name": cls,
+                     "is_predicted": False, "pitch_x": px, "pitch_y": py})
+    return pd.DataFrame(rows)
+
+
+def _run_comove(ball_path, player_path, **kw):
+    return _run(ball_path, tracking_df=_tracking(ball_path, player_path, **kw))
+
+
+def _beside(path, dx=0.8):
+    return [(x - dx, y) for x, y in path]
+
+
+def test_comove_real_carry_is_kept():
+    ball = _line(40.0, 34.0, 47.0, 34.0, 2.0)
+    res = _run_comove(ball, _beside(ball))
+    assert res["team_stats"]["Team A"]["carries"] == 1
+    assert res["coverage"]["rejected"]["ball_not_near"] == 0
+    assert res["thresholds"]["min_player_displacement_m"] == 5.0
+
+
+def test_comove_player_standing_still_is_not_a_carry():
+    # kontrol + pas: top 6 m gider, oyuncu yerinde durur
+    ball = _line(40.0, 34.0, 46.0, 34.0, 2.0)
+    still = [(39.5, 34.0)] * len(ball)
+    res = _run_comove(ball, still)
+    assert res["team_stats"]["Team A"]["carries"] == 0
+    assert res["coverage"]["rejected"]["player_short_displacement"] == 1
+
+
+def test_comove_ball_far_from_player_is_loose_ball():
+    # oyuncu 6 m koşar ama top 4 m yanında (boşta) ilerler
+    ball = _line(40.0, 30.0, 46.0, 30.0, 2.0)
+    player = _line(40.0, 34.0, 46.0, 34.0, 2.0)
+    res = _run_comove(ball, player)
+    assert res["team_stats"]["Team A"]["carries"] == 0
+    assert res["coverage"]["rejected"]["ball_not_near"] == 1
+
+
+def test_comove_goalkeeper_is_excluded():
+    ball = _line(40.0, 34.0, 47.0, 34.0, 2.0)
+    res = _run_comove(ball, _beside(ball), cls="goalkeeper")
+    assert res["team_stats"]["Team A"]["carries"] == 0
+    assert res["coverage"]["rejected"]["goalkeeper"] == 1
+
+
+def test_comove_short_duration_is_rejected(monkeypatch):
+    ball = _line(40.0, 34.0, 46.0, 34.0, 1.0)
+    res = _run_comove(ball, _beside(ball))
+    assert res["team_stats"]["Team A"]["carries"] == 0
+    assert res["coverage"]["rejected"]["comove_short_duration"] == 1
+    monkeypatch.setattr(config, "CARRY_COMOVE_MIN_DURATION_SEC", 0.8)
+    assert _run_comove(ball, _beside(ball))["team_stats"]["Team A"]["carries"] == 1
+
+
+def test_comove_without_player_or_ball_data_is_not_counted():
+    ball = _line(40.0, 34.0, 47.0, 34.0, 2.0)
+    empty = _tracking(ball, _beside(ball), track="999")  # oyuncu 7 için konum yok
+    res = _run(ball, tracking_df=empty)
+    assert res["team_stats"]["Team A"]["carries"] == 0
+    assert res["coverage"]["rejected"]["comove_no_data"] == 1
+
+
+def test_without_tracking_df_comove_rule_is_not_applied():
+    ball = _line(40.0, 34.0, 46.0, 34.0, 2.0)
+    assert _run(ball)["team_stats"]["Team A"]["carries"] == 1
+
+
+# ------------------------------------------------------------------
+# 9. Aday dışa aktarma aracı
 # ------------------------------------------------------------------
 
 def _fake_events(n):

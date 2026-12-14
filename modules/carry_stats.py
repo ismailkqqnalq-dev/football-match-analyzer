@@ -15,6 +15,14 @@ Sayılma koşulları (hepsi `config.CARRY_*` altında):
 - taşıma içinde tek adımda >= `CARRY_JUMP_MIN_STEP_M` ve hız tavanını aşan top sıçraması yok,
 - taşıma, `MatchAnalyzer` tarafından işaretlenen top süreksizliği (ışınlanma) içermiyor.
 
+Top-oyuncu birlikte ilerleme (co-move) kuralı (izleme verisi `tracking_df` verilirse):
+- oyuncu kaleci değil,
+- oyuncunun kendi ayak noktası >= `CARRY_MIN_PLAYER_DISPLACEMENT_M` (5 m) ilerlemiş,
+- topun gerçek tespitlerinin >= `CARRY_MIN_BALL_NEAR_FRACTION` (%70) kadarı oyuncuya
+  `CARRY_BALL_NEAR_DIST_M` (2 m) içinde (top ayakta, boşta değil),
+- süre >= `CARRY_COMOVE_MIN_DURATION_SEC` (1,2 sn; ~3 dokunuş).
+Doğrulanamayan (oyuncu/top verisi yok) taşıma sayılmaz.
+
 Aynı oyuncunun kontrol kareleri arasında `CARRY_MAX_CONTROL_GAP_SEC` aşan boşluk taşımayı
 böler: top oyuncudan koptuysa sonraki temas yeni taşımadır, kopuk süredeki top yolu taşıma
 mesafesine katılmaz.
@@ -68,6 +76,8 @@ METHODOLOGY_NOTE_TR = (
     "{min_dist:g} m ilerlemesi (en az {min_dur:g} sn). Top verisindeki sıçramalar "
     "(koşu hızı tavanı {max_speed:g} m/sn aşan veya süreksizlik içeren hareketler) elenir. "
     "Progresif taşıma: rakip kale merkezine mesafeyi en az %{prog_pct:g} azaltan taşıma. "
+    "Oyuncunun kendisi de ilerlemeli, top çoğunlukla ayağında kalmalı ve kontrol yeterince "
+    "uzun sürmeli; kaleci kontrolü, boştaki top ve kısa kontrol+pas taşıma sayılmaz. "
     "Hücum yönü bilinmeyen taşımalar progresif ve bölge sayılarına katılmaz. "
     "Top tespiti gürültülü olduğundan değerler yaklaşıktır."
 )
@@ -86,6 +96,10 @@ def load_carry_thresholds(
         "max_speed_mps": float(getattr(config, "CARRY_MAX_SPEED_MPS", 10.0)),
         "max_control_gap_sec": float(getattr(config, "CARRY_MAX_CONTROL_GAP_SEC", 0.5)),
         "jump_min_step_m": float(getattr(config, "CARRY_JUMP_MIN_STEP_M", 5.0)),
+        "min_player_displacement_m": float(getattr(config, "CARRY_MIN_PLAYER_DISPLACEMENT_M", 5.0)),
+        "ball_near_dist_m": float(getattr(config, "CARRY_BALL_NEAR_DIST_M", 2.0)),
+        "min_ball_near_fraction": float(getattr(config, "CARRY_MIN_BALL_NEAR_FRACTION", 0.7)),
+        "comove_min_duration_sec": float(getattr(config, "CARRY_COMOVE_MIN_DURATION_SEC", 1.2)),
         "progressive_goal_dist_reduction_ratio": float(
             getattr(config, "CARRY_PROGRESSIVE_GOAL_DIST_REDUCTION_RATIO", prog_default)
         ),
@@ -105,7 +119,75 @@ def _empty_rejected() -> Dict[str, int]:
         "ball_discontinuity": 0,
         "short_distance": 0,
         "short_duration": 0,
+        "goalkeeper": 0,
+        "comove_no_data": 0,
+        "player_short_displacement": 0,
+        "ball_not_near": 0,
+        "comove_short_duration": 0,
     }
+
+
+def _build_comove_index(tracking_df: Optional[pd.DataFrame]) -> Optional[Dict[str, Any]]:
+    """Ham izleme verisinden (gerçek top tespitleri + oyuncu ayak noktaları) co-move indeksi kurar."""
+    need = {"frame_idx", "track_id", "class_name", "pitch_x", "pitch_y"}
+    if tracking_df is None or tracking_df.empty or not need.issubset(tracking_df.columns):
+        return None
+    d = tracking_df
+    ok = d["pitch_x"].notna() & d["pitch_y"].notna()
+    if "is_predicted" in d.columns:
+        pred = d["is_predicted"].astype(str).str.lower().isin(("true", "1"))
+    else:
+        pred = pd.Series(False, index=d.index)
+    cls = d["class_name"].astype(str)
+    ball = d[ok & (cls == "ball") & ~pred]
+    people = d[ok & cls.isin(("player", "goalkeeper"))]
+
+    def _arrays(g: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        f = g["frame_idx"].to_numpy(dtype=np.int64)
+        order = np.argsort(f, kind="stable")
+        f = f[order]
+        keep = np.r_[True, np.diff(f) > 0] if len(f) else np.zeros(0, dtype=bool)
+        x = g["pitch_x"].to_numpy(dtype=np.float64)[order][keep]
+        y = g["pitch_y"].to_numpy(dtype=np.float64)[order][keep]
+        return f[keep], x, y
+
+    players: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray, bool]] = {}
+    pid = people["track_id"].map(_clean_track_id).astype(object)
+    for tid, g in people[pid.notna()].groupby(pid[pid.notna()], sort=False, observed=True):
+        f, x, y = _arrays(g)
+        is_gk = bool((g["class_name"].astype(str) == "goalkeeper").mean() >= 0.5)
+        players[str(tid)] = (f, x, y, is_gk)
+    return {"ball": _arrays(ball) if len(ball) else None, "players": players}
+
+
+def _comove_reject_reason(
+    idx: Dict[str, Any], tid: str, f0: int, f1: int, dur: float, th: Dict[str, Any]
+) -> Optional[str]:
+    """Top-oyuncu birlikte ilerleme kuralı; reddedilirse `rejected` anahtarını döndürür."""
+    pl = idx["players"].get(tid)
+    if pl is None or idx["ball"] is None:
+        return "comove_no_data"
+    pf, px, py, is_gk = pl
+    if is_gk:
+        return "goalkeeper"
+    lo, hi = np.searchsorted(pf, f0, side="left"), np.searchsorted(pf, f1, side="right")
+    if hi - lo < 2:
+        return "comove_no_data"
+    disp = math.hypot(px[hi - 1] - px[lo], py[hi - 1] - py[lo])
+    bf, bx, by = idx["ball"]
+    blo, bhi = np.searchsorted(bf, f0, side="left"), np.searchsorted(bf, f1, side="right")
+    common, ib, ip = np.intersect1d(bf[blo:bhi], pf[lo:hi], return_indices=True)
+    if len(common) < 3:
+        return "comove_no_data"
+    dist = np.hypot(bx[blo:bhi][ib] - px[lo:hi][ip], by[blo:bhi][ib] - py[lo:hi][ip])
+    near = float(np.mean(dist <= th["ball_near_dist_m"]))
+    if disp < th["min_player_displacement_m"]:
+        return "player_short_displacement"
+    if near < th["min_ball_near_fraction"]:
+        return "ball_not_near"
+    if dur + 1e-6 < th["comove_min_duration_sec"]:
+        return "comove_short_duration"
+    return None
 
 
 def _classify_zones(
@@ -214,6 +296,7 @@ def compute_ball_carries(
     discontinuity_ends: Optional[np.ndarray] = None,
     pitch_length: Optional[float] = None,
     pitch_width: Optional[float] = None,
+    tracking_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Sahiplik periyotlarından takım ve `track_id` bazlı top taşıma istatistiklerini hesaplar.
@@ -225,6 +308,8 @@ def compute_ball_carries(
       - `attack_dir_fn(team, frame_idx)`: hücum yönü (+1/-1) veya bilinmiyorsa `None`
       - `pass_events`: isteğe bağlı; taşımanın bir pasla mı top kaybıyla mı bittiğini işaretler
       - `discontinuity_starts/ends`: top süreksizliği kare aralıkları (`MatchAnalyzer` çekirdeği)
+      - `tracking_df`: ham izleme verisi (pitch_x/pitch_y, class_name, is_predicted); verilirse
+        top-oyuncu birlikte ilerleme (co-move) kuralı uygulanır, verilmezse uygulanmaz
     """
     th = load_carry_thresholds(pitch_length=pitch_length, pitch_width=pitch_width)
     base: Dict[str, Any] = {
@@ -251,6 +336,8 @@ def compute_ball_carries(
     control_gap_splits = 0
     excluded_unknown_team = 0
     events: List[Dict[str, Any]] = []
+    comove_idx = _build_comove_index(tracking_df) if tracking_df is not None else None
+    comove_on = tracking_df is not None
 
     usable = (
         timeline_df is not None
@@ -329,6 +416,16 @@ def compute_ball_carries(
                     rejected["short_duration"] += 1
                     continue
 
+                if comove_on:
+                    why = (
+                        _comove_reject_reason(comove_idx, tid, f0, f1, dur, th)
+                        if comove_idx is not None
+                        else "comove_no_data"
+                    )
+                    if why is not None:
+                        rejected[why] += 1
+                        continue
+
                 adir = None
                 if attack_dir_fn is not None:
                     adir = parse_attack_dir(attack_dir_fn(team, f0))
@@ -384,6 +481,12 @@ def compute_ball_carries(
     total_dir = sum(b["direction_evaluable"] for b in team_buckets.values())
     jumps = rejected["jump_speed"] + rejected["jump_step"] + rejected["ball_discontinuity"]
     n_events = len(events)
+    comove_rej = sum(
+        rejected[k] for k in (
+            "goalkeeper", "comove_no_data", "player_short_displacement",
+            "ball_not_near", "comove_short_duration",
+        )
+    )
     if candidates_total == 0:
         cov_note = "Değerlendirilecek top kontrol aralığı yok."
     else:
@@ -391,7 +494,8 @@ def compute_ball_carries(
             f"{candidates_total} kontrol aralığından {n_events} taşıma sayıldı; "
             f"{jumps} top sıçraması, {rejected['short_distance']} kısa mesafe "
             f"(<{th['min_distance_m']:g} m), {rejected['short_duration']} kısa süre "
-            f"(<{th['min_duration_sec']:g} sn) nedeniyle elendi. "
+            f"(<{th['min_duration_sec']:g} sn) nedeniyle elendi; "
+            f"{comove_rej} aralık top-oyuncu birlikte ilerleme kuralına takıldı. "
             f"{total_dir}/{n_events} taşımada hücum yönü biliniyor (progresif ve bölge sayıları bunlarla sınırlı)."
         )
 

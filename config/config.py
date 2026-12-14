@@ -768,6 +768,17 @@ CARRY_JUMP_MIN_STEP_M = 5.0
 # Progresif pas ile tutarlı olması için aynı sabite bağlanır.
 CARRY_PROGRESSIVE_GOAL_DIST_REDUCTION_RATIO = PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO
 
+# --- Top-oyuncu birlikte ilerleme (co-move) kuralı ---
+# Taşıma yalnız top ve oyuncu BİRLİKTE ilerlediyse sayılır: oyuncunun kendi ayak noktası
+# taşıma boyunca en az bu kadar (m) yer değiştirmeli (kullanıcı tanımı: en az 5 m).
+CARRY_MIN_PLAYER_DISPLACEMENT_M = 5.0
+# Topun gerçek tespitlerinin en az bu oranı oyuncuya CARRY_BALL_NEAR_DIST_M içinde olmalı;
+# aksi halde top oyuncunun ayağında değil, boşta/uçuşta sayılır (kontrol aralığı ≠ taşıma).
+CARRY_BALL_NEAR_DIST_M = 2.0
+CARRY_MIN_BALL_NEAR_FRACTION = 0.7
+# ~3 dokunuşa denk gelecek en kısa süre (sn); tek dokunuş / kontrol+pas bunun altında kalır.
+CARRY_COMOVE_MIN_DURATION_SEC = 1.2
+
 
 # ------------------------------------------------------------------
 # YERDEN İKİLİ MÜCADELE (GROUND DUEL — YAKLAŞIK) EŞİKLERİ
