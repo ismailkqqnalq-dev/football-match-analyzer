@@ -4,12 +4,16 @@ carry_stats.py
 2D saha (metre) koordinatlı top sahiplik zaman çizelgesinden **top taşıma (ball carry —
 yaklaşık)** metriklerini üretir.
 
-*Taşıma*: bir oyuncunun topu kontrol ettiği kesintisiz süre boyunca topun başlangıç ve
-bitiş konumu arasındaki net ilerleme. Sahiplik periyotları (`MatchAnalyzer._extract_spells`)
-ve pas olayları yeniden kullanılır; sahiplik burada yeniden hesaplanmaz.
+*Taşıma*: bir oyuncunun topu en az `CARRY_MIN_TOUCHES` (3) tahmini dokunuşla kontrol ederek
+hem topu hem kendini en az `CARRY_MIN_DISTANCE_M` (5 m) ilerletmesi. Sahiplik periyotları
+(`MatchAnalyzer._extract_spells`) ve pas olayları yeniden kullanılır; ham takip tablosu
+(`tracking_df`) verildiğinde dokunuşlar oyuncu ayak noktası ile gerçek (`is_predicted=False`)
+top tespitleri arasındaki açılma→kapanma döngüleriyle dolaylı tahmin edilir ve taşıma ilk
+dokunuş ile son dokunuş arasına kırpılır (pas sonrası top uçuşu dışarıda bırakılır).
 
 Sayılma koşulları (hepsi `config.CARRY_*` altında):
-- net ilerleme >= `CARRY_MIN_DISTANCE_M` (3 m),
+- tahmini dokunuş >= `CARRY_MIN_TOUCHES` (3; `CARRY_TOUCH_OPEN_M` >= 1,4 m → `CARRY_TOUCH_CLOSE_M` <= 1,0 m),
+- net top ilerlemesi ve net oyuncu ilerlemesi >= `CARRY_MIN_DISTANCE_M` (5 m),
 - süre >= `CARRY_MIN_DURATION_SEC` (0,5 sn),
 - net mesafe / süre <= `CARRY_MAX_SPEED_MPS` (10 m/sn; oyuncu koşu hızı tavanı),
 - taşıma içinde tek adımda >= `CARRY_JUMP_MIN_STEP_M` ve hız tavanını aşan top sıçraması yok,
@@ -50,11 +54,14 @@ from modules.advanced_stats import (
     is_in_penalty_box,
     parse_attack_dir,
 )
-from modules.analytics_common import _encode_clean_strings
+from modules.analytics_common import _bool_mask, _encode_clean_strings, _get_human_class_names
 from modules.pitch_orientation import has_discontinuity_between, normalize_to_attack_right
 
 _TEAMS: Tuple[str, str] = ("Team A", "Team B")
 _EPS = 1e-9
+_DEDUP_BALL_STEP_M = 0.04
+_SPIKE_SPEED_MPS = 20.0
+_MIN_TOUCH_SEP_SEC = 0.16
 
 PLAYER_ID_NOTE_TR = (
     "Oyuncu bazlı taşıma değerleri geçici takip kimliği (track_id) üzerinden hesaplanmıştır; "
@@ -64,12 +71,13 @@ PLAYER_ID_NOTE_TR = (
 NOT_CALIBRATED_NOTE_TR = "Saha kalibrasyonu olmadığı için top taşıma metrikleri üretilmedi."
 
 METHODOLOGY_NOTE_TR = (
-    "Top taşıma (yaklaşık): oyuncunun topu kontrol ettiği kesintisiz sürede topun en az "
-    "{min_dist:g} m ilerlemesi (en az {min_dur:g} sn). Top verisindeki sıçramalar "
-    "(koşu hızı tavanı {max_speed:g} m/sn aşan veya süreksizlik içeren hareketler) elenir. "
-    "Progresif taşıma: rakip kale merkezine mesafeyi en az %{prog_pct:g} azaltan taşıma. "
-    "Hücum yönü bilinmeyen taşımalar progresif ve bölge sayılarına katılmaz. "
-    "Top tespiti gürültülü olduğundan değerler yaklaşıktır."
+    "Top taşıma (yaklaşık): oyuncunun topu en az {min_touches:d} tahmini dokunuşla "
+    "(açılma >={touch_open:g} m → kapanma <={touch_close:g} m) kontrol ederek topu ve "
+    "kendini en az {min_dist:g} m ilerletmesi (en az {min_dur:g} sn; pas sonrası top uçuşu "
+    "dışarıda bırakılır). Top verisindeki sıçramalar (koşu hızı tavanı {max_speed:g} m/sn "
+    "aşan veya süreksizlik içeren hareketler) elenir. Progresif taşıma: rakip kale merkezine "
+    "mesafeyi en az %{prog_pct:g} azaltan taşıma. Hücum yönü bilinmeyen taşımalar progresif "
+    "ve bölge sayılarına katılmaz. Top tespiti gürültülü olduğundan değerler yaklaşıktır."
 )
 
 
@@ -81,7 +89,10 @@ def load_carry_thresholds(
     g = _geometry_bounds(pitch_length=pitch_length, pitch_width=pitch_width)
     prog_default = float(getattr(config, "PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO", 0.25))
     return {
-        "min_distance_m": float(getattr(config, "CARRY_MIN_DISTANCE_M", 3.0)),
+        "min_distance_m": float(getattr(config, "CARRY_MIN_DISTANCE_M", 5.0)),
+        "min_touches": int(getattr(config, "CARRY_MIN_TOUCHES", 3)),
+        "touch_close_m": float(getattr(config, "CARRY_TOUCH_CLOSE_M", 1.0)),
+        "touch_open_m": float(getattr(config, "CARRY_TOUCH_OPEN_M", 1.4)),
         "min_duration_sec": float(getattr(config, "CARRY_MIN_DURATION_SEC", 0.5)),
         "max_speed_mps": float(getattr(config, "CARRY_MAX_SPEED_MPS", 10.0)),
         "max_control_gap_sec": float(getattr(config, "CARRY_MAX_CONTROL_GAP_SEC", 0.5)),
@@ -104,8 +115,197 @@ def _empty_rejected() -> Dict[str, int]:
         "jump_step": 0,
         "ball_discontinuity": 0,
         "short_distance": 0,
+        "short_player_distance": 0,
         "short_duration": 0,
+        "insufficient_touches": 0,
     }
+
+
+def _dedup_doubled_frames(
+    fids: np.ndarray,
+    bx: np.ndarray,
+    by: np.ndarray,
+    px: np.ndarray,
+    py: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """25 fps kaynaklı 50 fps çift kareleri (1 kare aralığında top <4 cm hareket) tekilleştirir."""
+    n = len(fids)
+    if n <= 1:
+        return fids, bx, by, px, py
+    keep = [0]
+    for i in range(1, n):
+        prev = keep[-1]
+        if int(fids[i] - fids[prev]) == 1 and math.hypot(
+            float(bx[i] - bx[prev]), float(by[i] - by[prev])
+        ) < _DEDUP_BALL_STEP_M:
+            continue
+        keep.append(i)
+    k = np.asarray(keep, dtype=np.int64)
+    return fids[k], bx[k], by[k], px[k], py[k]
+
+
+def _drop_single_frame_ball_spikes(
+    fids: np.ndarray,
+    bx: np.ndarray,
+    by: np.ndarray,
+    px: np.ndarray,
+    py: np.ndarray,
+    fps: float,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Tek karelik sahte top sıçramalarını (giriş+çıkış >20 m/sn, atlayınca küçük) temizler."""
+    n = len(fids)
+    if n < 3:
+        return fids, bx, by, px, py
+    t = fids / fps
+    good = np.ones(n, dtype=bool)
+    for i in range(1, n - 1):
+        dt1 = float(t[i] - t[i - 1])
+        dt2 = float(t[i + 1] - t[i])
+        if dt1 <= 0.0 or dt2 <= 0.0:
+            continue
+        d1 = math.hypot(float(bx[i] - bx[i - 1]), float(by[i] - by[i - 1]))
+        d2 = math.hypot(float(bx[i + 1] - bx[i]), float(by[i + 1] - by[i]))
+        d_skip = math.hypot(float(bx[i + 1] - bx[i - 1]), float(by[i + 1] - by[i - 1]))
+        if (
+            d1 / dt1 > _SPIKE_SPEED_MPS
+            and d2 / dt2 > _SPIKE_SPEED_MPS
+            and d_skip < 0.6 * min(d1, d2)
+        ):
+            good[i] = False
+    return fids[good], bx[good], by[good], px[good], py[good]
+
+
+def estimate_carry_touches(
+    fids: np.ndarray,
+    bx: np.ndarray,
+    by: np.ndarray,
+    px: np.ndarray,
+    py: np.ndarray,
+    fps: float,
+    touch_close_m: float,
+    touch_open_m: float,
+    min_touch_sep_sec: float = _MIN_TOUCH_SEP_SEC,
+) -> Tuple[List[int], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gerçek top ve oyuncu ayak konumlarından dolaylı dokunuş indekslerini tahmin eder.
+
+    Top oyuncu ayak noktasına `<= touch_close_m` mesafeye girdiğinde dokunuş sayılır;
+    yeni bir dokunuş sayılabilmesi için topun önce `>= touch_open_m` mesafeye açılıp
+    tekrar yaklaşması gerekir (histerezis). Çift kareler tekilleştirilir ve tek karelik
+    sahte top sıçramaları elenir.
+    """
+    f, cbx, cby, cpx, cpy = _dedup_doubled_frames(fids, bx, by, px, py)
+    f, cbx, cby, cpx, cpy = _drop_single_frame_ball_spikes(f, cbx, cby, cpx, cpy, fps)
+    if len(f) == 0:
+        return [], f, cbx, cby, cpx, cpy
+
+    dp = np.hypot(cbx - cpx, cby - cpy)
+    t = f / fps
+    state_far = True
+    touch_indices: List[int] = []
+    last_t = -1e9
+    for i in range(len(dp)):
+        d = float(dp[i])
+        if state_far:
+            if d <= touch_close_m:
+                if float(t[i]) - last_t >= min_touch_sep_sec - _EPS:
+                    touch_indices.append(i)
+                    last_t = float(t[i])
+                state_far = False
+        elif d >= touch_open_m:
+            state_far = True
+    return touch_indices, f, cbx, cby, cpx, cpy
+
+
+def _prepare_tracking_lookup(
+    tracking_df: Optional[pd.DataFrame],
+) -> Optional[Tuple[np.ndarray, Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]]]:
+    """
+    Ham takip tablosundan (1) gerçek top tespiti karelerini ve (2) oyuncu bazlı
+    sıralı `(frame_idx, pitch_x, pitch_y)` dizilerini hazırlar.
+    """
+    if tracking_df is None or tracking_df.empty:
+        return None
+    req = {"frame_idx", "class_name", "pitch_x", "pitch_y"}
+    if not req.issubset(tracking_df.columns):
+        return None
+
+    cls_s = tracking_df["class_name"]
+    f_notna = tracking_df["frame_idx"].notna().to_numpy(dtype=bool)
+    xy_notna = (
+        tracking_df["pitch_x"].notna() & tracking_df["pitch_y"].notna()
+    ).to_numpy(dtype=bool)
+    is_pred = (
+        _bool_mask(tracking_df["is_predicted"], na_value=False)
+        if "is_predicted" in tracking_df.columns
+        else np.zeros(len(tracking_df), dtype=bool)
+    )
+    on_pitch = (
+        _bool_mask(tracking_df["on_pitch"], na_value=True)
+        if "on_pitch" in tracking_df.columns
+        else np.ones(len(tracking_df), dtype=bool)
+    )
+
+    ball_mask = (
+        (cls_s == config.BALL_CLASS_NAME).fillna(False).to_numpy(dtype=bool)
+        & f_notna
+        & xy_notna
+        & on_pitch
+        & (~is_pred)
+    )
+    real_ball_fids = np.unique(
+        tracking_df["frame_idx"].to_numpy()[ball_mask].astype(np.int64)
+    )
+
+    if "track_id" not in tracking_df.columns:
+        return real_ball_fids, {}
+
+    human_names = _get_human_class_names() - {"referee"}
+    p_mask = (
+        cls_s.isin(human_names).fillna(False).to_numpy(dtype=bool)
+        & f_notna
+        & xy_notna
+        & (~is_pred)
+    )
+    p_idx = np.flatnonzero(p_mask)
+    if len(p_idx) == 0:
+        return real_ball_fids, {}
+
+    p_codes, p_tid_list = _encode_clean_strings(tracking_df["track_id"].iloc[p_idx])
+    valid_p = p_codes >= 0
+    if not valid_p.any():
+        return real_ball_fids, {}
+
+    p_codes = p_codes[valid_p]
+    p_fids = tracking_df["frame_idx"].iloc[p_idx].to_numpy(dtype=np.int64)[valid_p]
+    p_xs = tracking_df["pitch_x"].iloc[p_idx].to_numpy(dtype=np.float64)[valid_p]
+    p_ys = tracking_df["pitch_y"].iloc[p_idx].to_numpy(dtype=np.float64)[valid_p]
+
+    order = np.lexsort((p_fids, p_codes))
+    p_codes = p_codes[order]
+    p_fids = p_fids[order]
+    p_xs = p_xs[order]
+    p_ys = p_ys[order]
+
+    change = np.flatnonzero(p_codes[1:] != p_codes[:-1]) + 1
+    starts = np.r_[0, change]
+    ends = np.r_[change, len(p_codes)]
+    player_lookup: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for st, en in zip(starts, ends):
+        st_i, en_i = int(st), int(en)
+        tid = p_tid_list[int(p_codes[st_i])]
+        fs = p_fids[st_i:en_i]
+        xs = p_xs[st_i:en_i]
+        ys = p_ys[st_i:en_i]
+        # Aynı karede yineleme varsa ilkini tut
+        if len(fs) > 1:
+            uniq = np.empty(len(fs), dtype=bool)
+            uniq[0] = True
+            uniq[1:] = fs[1:] != fs[:-1]
+            fs, xs, ys = fs[uniq], xs[uniq], ys[uniq]
+        player_lookup[tid] = (fs, xs, ys)
+
+    return real_ball_fids, player_lookup
 
 
 def _classify_zones(
@@ -214,6 +414,7 @@ def compute_ball_carries(
     discontinuity_ends: Optional[np.ndarray] = None,
     pitch_length: Optional[float] = None,
     pitch_width: Optional[float] = None,
+    tracking_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Sahiplik periyotlarından takım ve `track_id` bazlı top taşıma istatistiklerini hesaplar.
@@ -225,6 +426,8 @@ def compute_ball_carries(
       - `attack_dir_fn(team, frame_idx)`: hücum yönü (+1/-1) veya bilinmiyorsa `None`
       - `pass_events`: isteğe bağlı; taşımanın bir pasla mı top kaybıyla mı bittiğini işaretler
       - `discontinuity_starts/ends`: top süreksizliği kare aralıkları (`MatchAnalyzer` çekirdeği)
+      - `tracking_df`: isteğe bağlı; ham takip verisi verildiğinde gerçek (`is_predicted=False`)
+        top ve oyuncu ayak konumlarından dolaylı dokunuş sayımı + pas uçuşu kırpması uygulanır.
     """
     th = load_carry_thresholds(pitch_length=pitch_length, pitch_width=pitch_width)
     base: Dict[str, Any] = {
@@ -240,6 +443,9 @@ def compute_ball_carries(
 
     fps_val = float(fps) if fps and fps > 0 else 25.0
     methodology = METHODOLOGY_NOTE_TR.format(
+        min_touches=th["min_touches"],
+        touch_open=th["touch_open_m"],
+        touch_close=th["touch_close_m"],
         min_dist=th["min_distance_m"],
         min_dur=th["min_duration_sec"],
         max_speed=th["max_speed_mps"],
@@ -251,6 +457,8 @@ def compute_ball_carries(
     control_gap_splits = 0
     excluded_unknown_team = 0
     events: List[Dict[str, Any]] = []
+
+    tracking_lookup = _prepare_tracking_lookup(tracking_df)
 
     usable = (
         timeline_df is not None
@@ -273,6 +481,8 @@ def compute_ball_carries(
         max_gap_frames = max(1, int(round(th["max_control_gap_sec"] * fps_val)))
         disc_s = discontinuity_starts if discontinuity_starts is not None else np.empty(0, dtype=np.int64)
         disc_e = discontinuity_ends if discontinuity_ends is not None else np.empty(0, dtype=np.int64)
+        real_ball_fids = tracking_lookup[0] if tracking_lookup is not None else None
+        player_lookup = tracking_lookup[1] if tracking_lookup is not None else None
 
         for sp in spells:
             team = sp.get("team")
@@ -290,8 +500,9 @@ def compute_ball_carries(
             control_gap_splits += len(cut)
             seg_starts = np.r_[0, cut]
             seg_ends = np.r_[cut, len(idx)]
+            n_segs = len(seg_starts)
 
-            for a, b in zip(seg_starts, seg_ends):
+            for seg_i, (a, b) in enumerate(zip(seg_starts, seg_ends)):
                 seg = idx[int(a):int(b)]
                 if len(seg) < 2:
                     continue
@@ -300,16 +511,80 @@ def compute_ball_carries(
                     continue
                 candidates_total += 1
 
-                f0 = int(c_fids[seg[0]])
-                f1 = int(c_fids[seg[-1]])
-                sx, sy = float(c_bx[seg[0]]), float(c_by[seg[0]])
-                ex, ey = float(c_bx[seg[-1]]), float(c_by[seg[-1]])
+                seg_fids = c_fids[seg]
+                seg_bx = c_bx[seg]
+                seg_by = c_by[seg]
+                est_touches: Optional[int] = None
+                player_dist: Optional[float] = None
+
+                if tracking_lookup is not None and real_ball_fids is not None and player_lookup is not None:
+                    p_entry = player_lookup.get(tid)
+                    if p_entry is None or len(real_ball_fids) == 0:
+                        rejected["insufficient_touches"] += 1
+                        continue
+                    # Yalnızca gerçek top tespitlerini tut
+                    rb_pos = np.searchsorted(real_ball_fids, seg_fids)
+                    rb_in = (rb_pos < len(real_ball_fids)) & (
+                        real_ball_fids[np.minimum(rb_pos, len(real_ball_fids) - 1)] == seg_fids
+                    )
+                    if not np.any(rb_in):
+                        rejected["insufficient_touches"] += 1
+                        continue
+                    rf = seg_fids[rb_in]
+                    rbx = seg_bx[rb_in]
+                    rby = seg_by[rb_in]
+
+                    p_fids, p_xs, p_ys = p_entry
+                    p_pos = np.searchsorted(p_fids, rf)
+                    p_in = (p_pos < len(p_fids)) & (
+                        p_fids[np.minimum(p_pos, len(p_fids) - 1)] == rf
+                    )
+                    if int(np.sum(p_in)) < 2:
+                        rejected["insufficient_touches"] += 1
+                        continue
+                    mf = rf[p_in]
+                    mbx = rbx[p_in]
+                    mby = rby[p_in]
+                    mpx = p_xs[p_pos[p_in]]
+                    mpy = p_ys[p_pos[p_in]]
+
+                    touch_idx, cf, cbx, cby, cpx, cpy = estimate_carry_touches(
+                        mf,
+                        mbx,
+                        mby,
+                        mpx,
+                        mpy,
+                        fps=fps_val,
+                        touch_close_m=th["touch_close_m"],
+                        touch_open_m=th["touch_open_m"],
+                    )
+                    est_touches = len(touch_idx)
+                    if est_touches < th["min_touches"]:
+                        rejected["insufficient_touches"] += 1
+                        continue
+
+                    i0, i1 = touch_idx[0], touch_idx[-1]
+                    eval_fids = cf[i0:i1 + 1]
+                    eval_bx = cbx[i0:i1 + 1]
+                    eval_by = cby[i0:i1 + 1]
+                    player_dist = math.hypot(
+                        float(cpy[i1] - cpy[i0]), float(cpx[i1] - cpx[i0])
+                    )
+                else:
+                    eval_fids = seg_fids
+                    eval_bx = seg_bx
+                    eval_by = seg_by
+
+                f0 = int(eval_fids[0])
+                f1 = int(eval_fids[-1])
+                sx, sy = float(eval_bx[0]), float(eval_by[0])
+                ex, ey = float(eval_bx[-1]), float(eval_by[-1])
                 dist = math.hypot(ex - sx, ey - sy)
                 dur = (f1 - f0) / fps_val
 
                 # Sıçrama kontrolleri (sayılırsa "elenen sıçrama" olarak raporlanır)
-                steps = np.hypot(np.diff(c_bx[seg]), np.diff(c_by[seg]))
-                dts = np.diff(c_fids[seg]) / fps_val
+                steps = np.hypot(np.diff(eval_bx), np.diff(eval_by))
+                dts = np.diff(eval_fids) / fps_val
                 step_jump = bool(np.any(
                     (steps >= th["jump_min_step_m"]) & (steps / dts > th["max_speed_mps"])
                 ))
@@ -325,6 +600,9 @@ def compute_ball_carries(
                 if dist < th["min_distance_m"]:
                     rejected["short_distance"] += 1
                     continue
+                if player_dist is not None and player_dist < th["min_distance_m"]:
+                    rejected["short_player_distance"] += 1
+                    continue
                 if dur + 1e-6 < th["min_duration_sec"]:
                     rejected["short_duration"] += 1
                     continue
@@ -333,9 +611,11 @@ def compute_ball_carries(
                 if attack_dir_fn is not None:
                     adir = parse_attack_dir(attack_dir_fn(team, f0))
                 zones = _classify_zones(sx, sy, ex, ey, adir, th)
+                sp_end = int(sp["end_frame"])
+                is_last_seg = (seg_i == n_segs - 1) and (int(seg_fids[-1]) == sp_end)
                 end_action = (
-                    end_actions.get((tid, f1), "other")
-                    if f1 == int(sp["end_frame"])
+                    end_actions.get((tid, sp_end), "other")
+                    if is_last_seg
                     else "other"
                 )
                 events.append({
@@ -347,6 +627,8 @@ def compute_ball_carries(
                     "end_time_sec": round(f1 / fps_val, 3),
                     "duration_sec": round(dur, 2),
                     "distance_m": round(dist, 2),
+                    "player_distance_m": round(player_dist, 2) if player_dist is not None else None,
+                    "estimated_touches": est_touches,
                     "speed_mps": round(dist / dur, 2),
                     "start_x": round(sx, 2),
                     "start_y": round(sy, 2),
@@ -389,10 +671,12 @@ def compute_ball_carries(
     else:
         cov_note = (
             f"{candidates_total} kontrol aralığından {n_events} taşıma sayıldı; "
-            f"{jumps} top sıçraması, {rejected['short_distance']} kısa mesafe "
-            f"(<{th['min_distance_m']:g} m), {rejected['short_duration']} kısa süre "
-            f"(<{th['min_duration_sec']:g} sn) nedeniyle elendi. "
-            f"{total_dir}/{n_events} taşımada hücum yönü biliniyor (progresif ve bölge sayıları bunlarla sınırlı)."
+            f"{rejected['insufficient_touches']} yetersiz dokunuş (<{th['min_touches']}), "
+            f"{jumps} top sıçraması, {rejected['short_distance']} kısa top mesafesi "
+            f"(<{th['min_distance_m']:g} m), {rejected['short_player_distance']} kısa oyuncu "
+            f"ilerlemesi, {rejected['short_duration']} kısa süre (<{th['min_duration_sec']:g} sn) "
+            f"nedeniyle elendi. {total_dir}/{n_events} taşımada hücum yönü biliniyor "
+            f"(progresif ve bölge sayıları bunlarla sınırlı)."
         )
 
     return {

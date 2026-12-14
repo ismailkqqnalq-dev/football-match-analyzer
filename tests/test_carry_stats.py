@@ -20,7 +20,11 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import config
-from modules.carry_stats import compute_ball_carries, load_carry_thresholds
+from modules.carry_stats import (
+    compute_ball_carries,
+    estimate_carry_touches,
+    load_carry_thresholds,
+)
 from modules.match_analytics import MatchAnalyzer
 from modules.report.builder import build_match_report, build_report_payload
 from utils.export_carry_candidates import (
@@ -97,35 +101,40 @@ def test_basic_carry_counted_with_distance_and_fields():
 
 
 def test_min_distance_threshold_boundary():
-    # 2,9 m taşıma sayılmaz; 3,0 m sayılır (>=)
-    short = _run(_line(40.0, 34.0, 42.9, 34.0, 1.5))
+    # 4,9 m taşıma sayılmaz; 5,0 m sayılır (>=)
+    short = _run(_line(40.0, 34.0, 44.9, 34.0, 1.5))
     assert short["team_stats"]["Team A"]["carries"] == 0
     assert short["coverage"]["rejected"]["short_distance"] == 1
-    ok = _run(_line(40.0, 34.0, 43.0, 34.0, 1.5))
+    ok = _run(_line(40.0, 34.0, 45.0, 34.0, 1.5))
     assert ok["team_stats"]["Team A"]["carries"] == 1
 
 
 def test_min_duration_threshold_boundary(monkeypatch):
-    # 3,5 m / 0,48 sn = 7,3 m/sn (hız tavanının altında) ama süre < 0,5 sn (25 fps'te 12 aralık)
-    short = _run(_line(40.0, 34.0, 43.5, 34.0, 0.48))
+    # 5,0 m / 0,48 sn = 10,4 m/sn -> hız tavanını aşmasın diye 4,8 m / 0,48 sn = 10,0 m/sn;
+    # süre < 0,5 sn için min_distance_m=4,5 m altında test edilir.
+    monkeypatch.setattr(config, "CARRY_MIN_DISTANCE_M", 4.5)
+    short = _run(_line(40.0, 34.0, 44.6, 34.0, 0.48))
     assert short["team_stats"]["Team A"]["carries"] == 0
     assert short["coverage"]["rejected"]["short_duration"] == 1
     assert short["coverage"]["rejected_jumps"] == 0
     # 0,52 sn (13 aralık) sayılır
-    ok = _run(_line(40.0, 34.0, 43.5, 34.0, 0.52))
+    ok = _run(_line(40.0, 34.0, 44.6, 34.0, 0.52))
     assert ok["team_stats"]["Team A"]["carries"] == 1
     # Eşik tam süreye eşitse (>=) sayılır
     monkeypatch.setattr(config, "CARRY_MIN_DURATION_SEC", 0.48)
-    assert _run(_line(40.0, 34.0, 43.5, 34.0, 0.48))["team_stats"]["Team A"]["carries"] == 1
+    assert _run(_line(40.0, 34.0, 44.6, 34.0, 0.48))["team_stats"]["Team A"]["carries"] == 1
 
 
 def test_thresholds_come_from_config(monkeypatch):
-    path = _line(40.0, 34.0, 44.0, 34.0, 2.0)
+    path = _line(40.0, 34.0, 46.0, 34.0, 2.0)
     assert _run(path)["team_stats"]["Team A"]["carries"] == 1
-    monkeypatch.setattr(config, "CARRY_MIN_DISTANCE_M", 5.0)
+    monkeypatch.setattr(config, "CARRY_MIN_DISTANCE_M", 7.0)
     res = _run(path)
     assert res["team_stats"]["Team A"]["carries"] == 0
-    assert res["thresholds"]["min_distance_m"] == 5.0
+    assert res["thresholds"]["min_distance_m"] == 7.0
+    assert res["thresholds"]["min_touches"] == config.CARRY_MIN_TOUCHES
+    assert res["thresholds"]["touch_close_m"] == config.CARRY_TOUCH_CLOSE_M
+    assert res["thresholds"]["touch_open_m"] == config.CARRY_TOUCH_OPEN_M
 
 
 def test_progressive_ratio_is_tied_to_progressive_pass_ratio():
@@ -181,9 +190,9 @@ def test_ball_discontinuity_rejects_carry():
 # ------------------------------------------------------------------
 
 def test_control_gap_splits_carry_and_loose_ball_distance_is_not_counted():
-    first = _line(40.0, 34.0, 44.0, 34.0, 1.0)            # kare 0..25
+    first = _line(40.0, 34.0, 46.0, 34.0, 1.0)            # kare 0..25 (6 m)
     second_start = 25 + int(2.0 * FPS)                      # 2 sn kopukluk
-    second = _line(60.0, 34.0, 64.0, 34.0, 1.0)
+    second = _line(60.0, 34.0, 66.0, 34.0, 1.0)            # 6 m
     tl = pd.concat(
         [_timeline(first, start_frame=0), _timeline(second, start_frame=second_start)],
         ignore_index=True,
@@ -194,7 +203,7 @@ def test_control_gap_splits_carry_and_loose_ball_distance_is_not_counted():
     }]
     res = compute_ball_carries(tl, spells, FPS, attack_dir_fn=lambda t, f: 1)
     assert res["team_stats"]["Team A"]["carries"] == 2
-    assert res["team_stats"]["Team A"]["total_distance_m"] == 8.0   # 4 + 4; aradaki 16 m yok
+    assert res["team_stats"]["Team A"]["total_distance_m"] == 12.0   # 6 + 6; aradaki 14 m yok
     assert res["coverage"]["control_gap_splits"] == 1
 
 
@@ -249,7 +258,7 @@ def test_progressive_boundary_uses_25_percent_rule():
 
 def test_team_and_player_aggregation():
     path_a = _line(66.0, 34.0, 76.0, 34.0, 2.0)
-    path_b = _line(40.0, 34.0, 44.0, 34.0, 2.0)
+    path_b = _line(40.0, 34.0, 46.0, 34.0, 2.0)
     tl1 = _timeline(path_a, track="7", start_frame=0)
     tl2 = _timeline(path_b, track="9", start_frame=200)
     tl = pd.concat([tl1, tl2], ignore_index=True)
@@ -260,8 +269,8 @@ def test_team_and_player_aggregation():
     res = compute_ball_carries(tl, spells, FPS, attack_dir_fn=lambda t, f: 1)
     st = res["team_stats"]["Team A"]
     assert st["carries"] == 2
-    assert st["total_distance_m"] == 14.0
-    assert st["avg_distance_m"] == 7.0
+    assert st["total_distance_m"] == 16.0
+    assert st["avg_distance_m"] == 8.0
     assert st["progressive_carries"] == 1
     assert st["final_third_carries"] == 1
     assert st["box_carries"] == 0
@@ -347,21 +356,108 @@ def test_end_action_links_to_pass_events():
 # 7. MatchAnalyzer ve rapor entegrasyonu
 # ------------------------------------------------------------------
 
-def _calibrated_dribble_rows(fps=25.0, n_frames=100):
+def _calibrated_dribble_rows(fps=25.0, n_frames=100, touch_cycles=2, pass_tail_frames=0):
+    """
+    A1 oyuncusunun topu 12 m taşıdığı sentetik kalibreli takip verisi.
+    `touch_cycles=2` => 3 dokunuş (yakın→açık→yakın→açık→yakın).
+    """
     rows = []
-    for f in range(n_frames):
+    for f in range(n_frames + pass_tail_frames):
         t = round(f / fps, 3)
-        x = 60.0 + 12.0 * f / (n_frames - 1)       # A1 ve top birlikte 12 m ilerler (3 m/sn)
+        if f < n_frames:
+            frac = f / (n_frames - 1)
+            px = 60.0 + 12.0 * frac
+            # 0,4 m ↔ 1,6 m arasında `touch_cycles` tam açılma→kapanma döngüsü
+            offset = 1.0 - 0.6 * np.cos(2.0 * np.pi * touch_cycles * frac)
+            bx = px + float(offset)
+        else:
+            # Pas sonrası top oyuncudan uzaklaşır
+            extra = f - (n_frames - 1)
+            px = 72.0 + 0.05 * extra
+            bx = 72.4 + 0.5 * extra
         base = {"frame_idx": f, "timestamp_sec": t, "is_predicted": False, "on_pitch": True, "calib_reset": False}
         rows.append({**base, "track_id": "Agk", "class_name": "goalkeeper", "team": "Team A",
                      "pixel_x": 50.0, "pixel_y": 340.0, "pitch_x": 5.0, "pitch_y": 34.0})
         rows.append({**base, "track_id": "Bgk", "class_name": "goalkeeper", "team": "Team B",
                      "pixel_x": 1000.0, "pixel_y": 340.0, "pitch_x": 100.0, "pitch_y": 34.0})
         rows.append({**base, "track_id": "A1", "class_name": "player", "team": "Team A",
-                     "pixel_x": x * 10, "pixel_y": 340.0, "pitch_x": x, "pitch_y": 34.0})
+                     "pixel_x": px * 10, "pixel_y": 340.0, "pitch_x": px, "pitch_y": 34.0})
         rows.append({**base, "track_id": "ball", "class_name": "ball", "team": None,
-                     "pixel_x": x * 10, "pixel_y": 340.0, "pitch_x": x + 0.3, "pitch_y": 34.0})
+                     "pixel_x": bx * 10, "pixel_y": 340.0, "pitch_x": bx, "pitch_y": 34.0})
     return rows
+
+
+def test_touch_counting_accepts_three_touch_carry_and_rejects_two_touch():
+    # 3 dokunuş (2 açılma→kapanma döngüsü) + 12 m -> taşıma sayılır
+    ma3 = MatchAnalyzer(pd.DataFrame(_calibrated_dribble_rows(touch_cycles=2)), fps=25.0)
+    tl3, _ = ma3.compute_possession()
+    res3 = ma3.compute_ball_carries(tl3)
+    assert res3["team_stats"]["Team A"]["carries"] == 1
+    assert res3["events"][0]["estimated_touches"] == 3
+    assert res3["events"][0]["player_distance_m"] >= 5.0
+
+    # Yalnız 2 dokunuş (1 açılma→kapanma döngüsü: "önüne dokunup pas") -> elenir
+    ma2 = MatchAnalyzer(pd.DataFrame(_calibrated_dribble_rows(touch_cycles=1)), fps=25.0)
+    tl2, _ = ma2.compute_possession()
+    res2 = ma2.compute_ball_carries(tl2)
+    assert res2["team_stats"]["Team A"]["carries"] == 0
+    assert res2["coverage"]["rejected"]["insufficient_touches"] >= 1
+
+
+def test_touch_counting_trims_pass_flight_after_last_touch():
+    # 3 dokunuş 60->72 m (12 m), ardından top kontrol içinde 2 m daha uçsa bile mesafe şişmez
+    rows = _calibrated_dribble_rows(touch_cycles=2, pass_tail_frames=4)
+    ma = MatchAnalyzer(pd.DataFrame(rows), fps=25.0)
+    tl, _ = ma.compute_possession()
+    res = ma.compute_ball_carries(tl)
+    assert res["team_stats"]["Team A"]["carries"] == 1
+    assert res["events"][0]["distance_m"] <= 12.2
+
+
+def test_touch_counting_deduplicates_doubled_50fps_frames():
+    # 25 fps kaynak kareler 50 fps olarak çiftlenmiş -> dokunuş sayısı ikiye katlanmamalı
+    n = 60
+    fids_25 = np.arange(n, dtype=np.int64) * 2
+    px_25 = 40.0 + 10.0 * np.linspace(0.0, 1.0, n)
+    offset_25 = 1.0 - 0.6 * np.cos(2.0 * np.pi * 2.0 * np.linspace(0.0, 1.0, n))
+    bx_25 = px_25 + offset_25
+    by_25 = np.full(n, 34.0)
+    py_25 = np.full(n, 34.0)
+
+    # Her kareyi 1 kare sonrası aynı top konumuyla çiftle
+    fids_50 = np.repeat(fids_25, 2) + np.tile([0, 1], n)
+    bx_50 = np.repeat(bx_25, 2)
+    by_50 = np.repeat(by_25, 2)
+    px_50 = np.repeat(px_25, 2)
+    py_50 = np.repeat(py_25, 2)
+
+    touches, cf, *_ = estimate_carry_touches(
+        fids_50, bx_50, by_50, px_50, py_50, fps=50.0, touch_close_m=1.0, touch_open_m=1.4
+    )
+    assert len(cf) == n
+    assert len(touches) == 3
+
+
+def test_touch_counting_requires_player_co_movement():
+    # Top 10 m boyunca oyuncunun etrafında açılsa bile oyuncu yerinde kalıyorsa taşıma sayılmaz
+    rows = []
+    for f in range(80):
+        t = round(f / 25.0, 3)
+        px = 50.0 + 0.02 * f                      # oyuncu yalnız ~1,6 m hareket eder
+        bx = 50.0 + 0.02 * f + (0.4 if (f // 15) % 2 == 0 else 1.6)
+        base = {"frame_idx": f, "timestamp_sec": t, "is_predicted": False, "on_pitch": True, "calib_reset": False}
+        rows.append({**base, "track_id": "Agk", "class_name": "goalkeeper", "team": "Team A",
+                     "pixel_x": 50.0, "pixel_y": 340.0, "pitch_x": 5.0, "pitch_y": 34.0})
+        rows.append({**base, "track_id": "Bgk", "class_name": "goalkeeper", "team": "Team B",
+                     "pixel_x": 1000.0, "pixel_y": 340.0, "pitch_x": 100.0, "pitch_y": 34.0})
+        rows.append({**base, "track_id": "A1", "class_name": "player", "team": "Team A",
+                     "pixel_x": px * 10, "pixel_y": 340.0, "pitch_x": px, "pitch_y": 34.0})
+        rows.append({**base, "track_id": "ball", "class_name": "ball", "team": None,
+                     "pixel_x": bx * 10, "pixel_y": 340.0, "pitch_x": bx, "pitch_y": 34.0})
+    ma = MatchAnalyzer(pd.DataFrame(rows), fps=25.0)
+    tl, _ = ma.compute_possession()
+    res = ma.compute_ball_carries(tl)
+    assert res["team_stats"]["Team A"]["carries"] == 0
 
 
 def test_match_analyzer_export_all_and_report(tmp_path):

@@ -1998,6 +1998,7 @@ class MatchAnalyzer:
             pass_events=(pass_stats or {}).get("events"),
             discontinuity_starts=kin["discontinuity_starts"] if kin is not None else None,
             discontinuity_ends=kin["discontinuity_ends"] if kin is not None else None,
+            tracking_df=self.df,
         )
 
     # ----------------------------------------------------------------

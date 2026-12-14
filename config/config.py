@@ -749,11 +749,19 @@ PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO = 0.25
 # ------------------------------------------------------------------
 # TOP TAŞIMA (BALL CARRY — YAKLAŞIK) EŞİKLERİ
 # ------------------------------------------------------------------
-# Taşıma: oyuncunun topu kontrol ettiği kesintisiz süre içinde topun başlangıç ve bitiş
-# konumu arasındaki net ilerleme. Top verisi gürültülü olduğundan aşağıdaki filtreler
-# olanaksız "taşımaları" (topun 1-3 karede onlarca metre sıçraması) eler.
-# Bir taşımanın sayılması için topun en az bu kadar (metre) ilerlemesi gerekir.
-CARRY_MIN_DISTANCE_M = 3.0
+# Taşıma: oyuncunun topu en az `CARRY_MIN_TOUCHES` (3) dokunuşla kontrol ederek
+# hem topu hem kendini en az `CARRY_MIN_DISTANCE_M` (5 m) ilerletmesi. Ayak teması
+# doğrudan tespit edilmediğinden dokunuşlar oyuncu–top mesafesindeki açılma→kapanma
+# döngüleriyle dolaylı tahmin edilir; pas sonrası top uçuşu mesafeye katılmaz.
+# Bir taşımanın sayılması için hem topun hem oyuncunun en az bu kadar (metre) ilerlemesi gerekir.
+CARRY_MIN_DISTANCE_M = 5.0
+# Bir taşımanın sayılması için gereken en az tahmini dokunuş sayısı (en az 2 açılma→kapanma döngüsü).
+CARRY_MIN_TOUCHES = 3
+# Dokunuş histerezisi — yakın eşik (m): top oyuncu ayak noktasına bu mesafe içine girdiğinde dokunuş sayılır.
+CARRY_TOUCH_CLOSE_M = 1.0
+# Dokunuş histerezisi — açılma eşiği (m): bir dokunuştan sonra top en az bu mesafeye açılıp tekrar
+# yaklaştığında yeni dokunuş sayılır (ayak yanında gürültü titremesinin çift sayılmasını önler).
+CARRY_TOUCH_OPEN_M = 1.4
 # Taşımanın en az süresi (sn); daha kısa temas bir taşıma değil, tek dokunuş sayılır.
 CARRY_MIN_DURATION_SEC = 0.5
 # Oyuncu koşu hızı tavanı (m/sn); net mesafe/süre bunu aşarsa top sıçraması sayılıp elenir.
