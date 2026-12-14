@@ -767,6 +767,9 @@ CARRY_JUMP_MIN_STEP_M = 5.0
 # Progresif taşıma: rakip kale merkezine olan mesafeyi en az bu oranda azaltan taşıma.
 # Progresif pas ile tutarlı olması için aynı sabite bağlanır.
 CARRY_PROGRESSIVE_GOAL_DIST_REDUCTION_RATIO = PROGRESSIVE_PASS_GOAL_DIST_REDUCTION_RATIO
+# Rapor tablosu kapalı: 2026-12-12 insan etiketinde 30 adayın yalnız 1'i gerçek taşıma çıktı
+# (tek dokunuş + pas, top boşta). Yeni tanım etiketle doğrulanınca True yapılacak.
+CARRY_REPORT_ENABLED = False
 
 
 # ------------------------------------------------------------------
