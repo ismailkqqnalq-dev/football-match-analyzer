@@ -7,7 +7,7 @@ RF-DETR (Apache-2.0) ayrı bir sanal ortamda çalışır; ana boru hattının ba
 (ultralytics) dokunulmaz. Kurulum: ``pip install -r requirements-tv.txt`` (ayrı venv).
 
 Kullanım:
-    python utils/tv_pass_analysis.py VIDEO --weights top_modeli.pth --out-dir CIKTI [--step 2] [--tile]
+    python utils/tv_pass_analysis.py VIDEO --weights top_modeli.pth --out-dir CIKTI [--step N] [--tile] [--fp32]
 
 Çıktılar (``--out-dir``):
     ball_track.csv     frame, x, y, kind (det/interp)
@@ -56,7 +56,9 @@ def main(argv=None):
     ap.add_argument("video")
     ap.add_argument("--weights", required=True, help="RF-DETR Small tek sınıf (ball) ağırlığı (.pth)")
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--step", type=int, default=2, help="her N karede bir işle (60 fps için 2 = 30 adım/sn)")
+    ap.add_argument("--step", type=int, default=None,
+                    help="her N karede bir işle; verilmezse ~30 adım/sn olacak şekilde fps'ten seçilir "
+                         "(takip ve pas eşikleri 30 adım/sn için ayarlandı)")
     ap.add_argument("--resolution", type=int, default=1120)
     ap.add_argument("--tile", action="store_true", help="kareyi iki kare karoya böl (küçük top için, 2x yavaş)")
     ap.add_argument("--fp32", action="store_true",
@@ -74,6 +76,8 @@ def main(argv=None):
         model = model.inference(dtype=torch.float16)
     cap = cv2.VideoCapture(args.video)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    if args.step is None:
+        args.step = max(1, round(fps / 30.0))
     cands, shifts, prev = [], [], None
     t0 = time.time()
     fi = 0
