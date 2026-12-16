@@ -723,6 +723,16 @@
             <tbody id="summary-tvpass-tbody"></tbody>
           </table>
         </div>
+        <div id="summary-tvpass-teams" style="display:none; margin-top:10px;">
+          <h3>Takımlara Göre Pas (Yaklaşık)</h3>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Takım</th><th>Normal Pas</th><th>İsabetli</th><th>İsabetsiz</th><th>İsabet Oranı</th></tr></thead>
+              <tbody id="summary-tvpass-teams-tbody"></tbody>
+            </table>
+          </div>
+          <div id="summary-tvpass-teams-extra" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
+        </div>
         <div id="summary-tvpass-times" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
         <div id="summary-tvpass-note" class="note-box" style="display:none;"></div>
       </div>
@@ -1547,6 +1557,22 @@
         return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
       });
       document.getElementById("summary-tvpass-times").textContent = ts.length ? ("Anlar: " + ts.join(", ")) : "";
+      const tp = tvPass.team_passes;
+      if (tp && Array.isArray(tp.teams)) {
+        document.getElementById("summary-tvpass-teams").style.display = "block";
+        const tb = document.getElementById("summary-tvpass-teams-tbody");
+        tp.teams.forEach(function (t) {
+          const dec = (t.accurate || 0) + (t.inaccurate || 0);
+          const rate = dec > 0 ? ("%" + Math.round(100 * t.accurate / dec) + " (" + dec + " pasta)") : '<span class="na-txt">karar yok</span>';
+          const sw = /^#[0-9a-fA-F]{6}$/.test(t.color_hex || "")
+            ? '<span style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:middle;border:1px solid #888;background:' + t.color_hex + '"></span>' : "";
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + sw + String(t.name || "").replace(/[<>&"]/g, "") + "</td><td>" + t.passes + "</td><td>" + t.accurate + "</td><td>" + t.inaccurate + "</td><td>" + rate + "</td>";
+          tb.appendChild(tr);
+        });
+        document.getElementById("summary-tvpass-teams-extra").textContent =
+          "Karambol (sayılmadı): " + tp.scramble_moments + " an · Takımı belirlenemeyen: " + tp.unknown_team + " an. " + (tp.note || "");
+      }
       if (tvPass.note) {
         const tNote = document.getElementById("summary-tvpass-note");
         tNote.style.display = "block";

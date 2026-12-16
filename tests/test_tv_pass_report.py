@@ -60,3 +60,29 @@ def test_tv_passes_broken_summary_is_not_available(tmp_path):
     (folder / "summary.json").write_text("{bozuk", encoding="utf-8")
     (folder / "pass_moments.csv").write_text("frame,time_sec\n", encoding="utf-8")
     assert build_report_payload(str(run_dir))["tv_passes"]["status"] == "not_available"
+
+
+def test_tv_team_passes_block(tmp_path):
+    run_dir = _run_dir(tmp_path)
+    folder = run_dir / "tv_passes"
+    _write_tv(folder, [1.0, 2.0, 3.0])
+    summ = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    summ["team_passes"] = {
+        "normal_passes": 2, "scramble_moments": 1, "unknown_team": 0,
+        "teams": [{"passes": 2, "accurate": 1, "inaccurate": 0, "color_hex": "#2040c0"},
+                  {"passes": 0, "accurate": 0, "inaccurate": 0, "color_hex": "#e0c020"}],
+    }
+    (folder / "summary.json").write_text(json.dumps(summ), encoding="utf-8")
+    tv = build_report_payload(str(run_dir))["tv_passes"]
+    tb = tv["team_passes"]
+    assert tb["scramble_moments"] == 1
+    assert tb["teams"][0] == {"name": "Takım A", "color_hex": "#2040c0", "passes": 2, "accurate": 1, "inaccurate": 0}
+    assert "takım ve isabet ayrımı yok" not in tv["note"]
+
+
+def test_tv_passes_without_teams_has_no_team_block(tmp_path):
+    run_dir = _run_dir(tmp_path)
+    _write_tv(run_dir / "tv_passes", [1.0])
+    tv = build_report_payload(str(run_dir))["tv_passes"]
+    assert tv["team_passes"] is None
+    assert "takım ve isabet ayrımı yok" in tv["note"]

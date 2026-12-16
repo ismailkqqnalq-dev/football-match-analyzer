@@ -172,17 +172,46 @@ def _extract_tv_passes(run_dir: str, tv_dir: Optional[str] = None) -> Dict[str, 
     frames = int(summ.get("frames") or 0)
     duration_sec = round(frames / fps, 1) if fps > 0 and frames > 0 else None
     per_min = round(len(times) / (duration_sec / 60.0), 1) if duration_sec else None
+    teams_raw = summ.get("team_passes") or None
+    team_block = None
+    if teams_raw and isinstance(teams_raw.get("teams"), list):
+        team_block = {
+            "normal_passes": int(teams_raw.get("normal_passes") or 0),
+            "scramble_moments": int(teams_raw.get("scramble_moments") or 0),
+            "unknown_team": int(teams_raw.get("unknown_team") or 0),
+            "teams": [
+                {
+                    "name": f"Takım {'AB'[k]}",
+                    "color_hex": t.get("color_hex"),
+                    "passes": int(t.get("passes") or 0),
+                    "accurate": int(t.get("accurate") or 0),
+                    "inaccurate": int(t.get("inaccurate") or 0),
+                }
+                for k, t in enumerate(teams_raw["teams"][:2])
+            ],
+            "note": (
+                "Takım forma renginden (topa yakın oyuncular iki renk grubuna ayrılarak) bulunur. "
+                "Topun dibinde iki takımdan oyuncu olan anlar karambol sayılır ve pas sayımına girmez. "
+                "İsabet: pası atan takım sonraki pası da atıyorsa isabetli; top karambole gidiyorsa karar verilmez. "
+                "Doğrulama (ürünün kendi bulduğu pas anları, elle etiket; Rochdale 10 dk + 3 CC BY klip): sayılan "
+                "paslarda takım 68/70 doğru; iki an da gerçek pas olduğunda isabet kararı 31/32 doğru. Ancak "
+                "isabet kararlarının yaklaşık yarısında anlardan biri yanlış alarm (ör. oyun dururken topa dokunuş); "
+                "bu yüzden isabet oranı kaba bir göstergedir. Karambol filtresi etiketli karambollerin 19/29'unu, "
+                "normal pasların da 12/78'ini eler."
+            ),
+        }
     return {
         "status": "ok",
         "approximate": True,
+        "team_passes": team_block,
         "pass_moments": len(times),
         "per_minute": per_min,
         "duration_sec": duration_sec,
         "ball_coverage": summ.get("ball_coverage"),
         "times_sec": times,
         "note": (
-            "Topun yön değiştirdiği / hızlandığı anlardan (kamera kayması düzeltilerek) bulunan pas anları; "
-            "takım ve isabet ayrımı yok. Doğrulama: Rochdale tribün çekimi 10 dk, elle işaretli 95 pasın 69'u "
+            "Topun yön değiştirdiği / hızlandığı anlardan (kamera kayması düzeltilerek) bulunan pas anları"
+            + ("" if team_block else "; takım ve isabet ayrımı yok") + ". Doğrulama: Rochdale tribün çekimi 10 dk, elle işaretli 95 pasın 69'u "
             "yakalandı, 24 yanlış alarm."
         ),
     }
