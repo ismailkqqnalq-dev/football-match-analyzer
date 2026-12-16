@@ -236,6 +236,23 @@ Roboflow API anahtarı yalnızca ortam değişkeniyle verilir, hiçbir dosyaya y
 - **Ana Kameraya Dönüşte Otomatik Yeniden Hizalanma (Recovery)**: Tekrar veya yakın çekim sırasında `update()` güvenli biçimde `None` döndürür (sahte saha koordinatı üretilmez); yayın ana taktik kameraya döndüğünde ORB anahtar kare bankası (`_keyframe_bank`) ile kalibrasyon koordinat sistemine otomatik olarak yeniden kilitlenir.
 - **Skorbord Maskeleme ve Uzun Çekim Kararlılığı**: Sabit TV skorbord/logo bölgeleri ve oyuncu kutuları maskelenir, ayrıca periyodik anahtar kare doğrulaması ile uzun çekimlerde birikimli kayma (drift) sınırlandırılır.
 
+## Tribün / TV Açısında Top Takibi ve Pas Anları (kalibrasyonsuz, `utils/tv_pass_analysis.py`)
+
+Bu yol tribünden ya da TV açısından çekilmiş videolar için. Analiz metreye çevirmeden, doğrudan görüntü üzerinde yapılır: "tek video, iki yöntem" kararının görüntü tarafı.
+
+- **Top takibi:** RF-DETR Small (Apache-2.0) top modeli kare başına birden çok aday verir. `modules/tv_ball_track.py` bu adaylardan dinamik programlamayla tek bir top yolu seçer.
+- **Kamera düzeltmesi:** Kameranın dönmesinden gelen kayma, faz korelasyonuyla top yolundan çıkarılır.
+- **Pas anı:** Kamerası düzeltilmiş yolda yön kırılması ya da ani hızlanma, topun ayaktan çıktığı an sayılır.
+
+**Ölçüm:** Rochdale–Boston maçının (CC BY lisanslı tribün çekimi) 10 dakikasında, elle işaretlenmiş 95 pasa göre 69'u yakalandı, 24 yanlış alarm çıktı. Eski boru hattı aynı klipte 9/95 yakalıyordu. Sayılar yaklaşıktır.
+
+RF-DETR ayrı bir sanal ortamda çalışır, ana bağımlılıklara dokunmaz:
+```powershell
+python -m venv venv-tv; venv-tv\Scripts\pip install -r requirements-tv.txt
+venv-tv\Scripts\python utils\tv_pass_analysis.py mac.mp4 --weights top_modeli.pth --out-dir cikti [--tile]
+```
+Top modeli ağırlığı repoda yoktur. Model yalnızca telifsiz veriyle eğitilir: çekenin kendi CC BY çekimi.
+
 ## Testler
 Otomatik birim, güvenlik ve uçtan uca (E2E) testlerini çalıştırmak için:
 ```powershell
