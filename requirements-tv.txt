@@ -1,0 +1,9 @@
+# ============================================================
+# Tribün / TV açısı top takibi ve pas analizi (utils/tv_pass_analysis.py)
+# AYRI bir sanal ortamda kurun; ana requirements.txt (ultralytics) ile karıştırmayın.
+#   python -m venv venv-tv && venv-tv\Scripts\pip install -r requirements-tv.txt
+# ============================================================
+rfdetr==1.13.2          # Apache-2.0 (Nano/Small/Medium/Large ağırlıkları); XL/2XL PML lisanslı, kullanılmaz
+opencv-python>=4.10     # kare okuma, faz korelasyonu
+numpy>=1.26
+pillow>=10
