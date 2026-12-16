@@ -246,10 +246,17 @@ Bu yol tribünden ya da TV açısından çekilmiş videolar için. Analiz metrey
 
 **Ölçüm:** Rochdale–Boston maçının (CC BY lisanslı tribün çekimi) 10 dakikasında, elle işaretlenmiş 95 pasa göre 69'u yakalandı, 24 yanlış alarm çıktı. Eski boru hattı aynı klipte 9/95 yakalıyordu. Sayılar yaklaşıktır.
 
+**Takım, karambol ve isabet (`--teams`, `modules/tv_team_passes.py`):**
+- Pas anının hemen öncesindeki karelerde COCO ön eğitimli RF-DETR (Apache-2.0) oyuncuları bulur.
+- Takım forma renginden çıkar. Oyuncunun yanındaki çimin rengi ölçülüp gövdeden atılır; güneşli çim sarı görünüp formaya karışmasın diye. Yalnızca topa yakın insanlar iki renk grubuna ayrılır; yedek kulübesi ve seyirci karışmaz.
+- Topun dibinde iki takımdan da oyuncu varsa o an **karambol** sayılır ve normal pas sayımına girmez.
+- Pası atan takım sonraki pası da atıyorsa pas isabetli sayılır. Top karambole gidiyorsa karar verilmez.
+- Ölçüm: ürünün kendi bulduğu pas anlarında, takımlar elle etiketlenerek yapıldı (Rochdale 10 dk + 3 CC BY klip). Sayılan paslarda takım 68/70 doğru. İki an da gerçek pas olduğunda isabet kararı 31/32 doğru. Ama isabet kararlarının yaklaşık yarısında anlardan biri yanlış alarm, bu yüzden isabet oranı kaba bir göstergedir. Ek süre 10 dakikalık videoda yaklaşık 2 dakika.
+
 RF-DETR ayrı bir sanal ortamda çalışır, ana bağımlılıklara dokunmaz:
 ```powershell
 python -m venv venv-tv; venv-tv\Scripts\pip install -r requirements-tv.txt
-venv-tv\Scripts\python utils\tv_pass_analysis.py mac.mp4 --weights top_modeli.pth --out-dir cikti [--tile]
+venv-tv\Scripts\python utils\tv_pass_analysis.py mac.mp4 --weights top_modeli.pth --out-dir cikti [--tile] [--teams]
 ```
 Top modeli ağırlığı repoda yoktur. Model yalnızca telifsiz veriyle eğitilir: çekenin kendi CC BY çekimi.
 
