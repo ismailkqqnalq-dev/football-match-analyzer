@@ -35,12 +35,18 @@ def parse_args(argv=None):
         default=None,
         help="Hedef HTML dosya yolu (varsayılan: <run-dir>/match_report.html)",
     )
+    parser.add_argument(
+        "--tv-dir",
+        type=str,
+        default=None,
+        help="utils/tv_pass_analysis.py çıktı klasörü (varsayılan: <run-dir>/tv_passes, yoksa bölüm gösterilmez)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv=None) -> str:
     args = parse_args(argv)
-    out_path = build_match_report(run_dir=args.run_dir, output_path=args.output)
+    out_path = build_match_report(run_dir=args.run_dir, output_path=args.output, tv_dir=args.tv_dir)
     size_kb = os.path.getsize(out_path) / 1024.0
     print(f"[Rapor] Etkileşimli maç raporu oluşturuldu: {out_path} ({size_kb:.1f} KB)")
     return out_path

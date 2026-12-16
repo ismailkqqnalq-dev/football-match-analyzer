@@ -715,6 +715,27 @@
         <div id="summary-carries-coverage" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
         <div id="summary-carries-note" class="note-box" style="display:none;"></div>
       </div>
+      <div id="summary-tvpass-block" style="display:none; margin-top:14px;">
+        <h3>Pas Anları — Görüntü Üzerinden (Yaklaşık)</h3>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Metrik</th><th>Değer</th></tr></thead>
+            <tbody id="summary-tvpass-tbody"></tbody>
+          </table>
+        </div>
+        <div id="summary-tvpass-teams" style="display:none; margin-top:10px;">
+          <h3>Takımlara Göre Pas (Yaklaşık)</h3>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Takım</th><th>Normal Pas</th><th>İsabetli</th><th>İsabetsiz</th><th>İsabet Oranı</th></tr></thead>
+              <tbody id="summary-tvpass-teams-tbody"></tbody>
+            </table>
+          </div>
+          <div id="summary-tvpass-teams-extra" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
+        </div>
+        <div id="summary-tvpass-times" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
+        <div id="summary-tvpass-note" class="note-box" style="display:none;"></div>
+      </div>
       <div id="manual-events-summary-block" style="display:none; margin-top:14px;">
         <h3>Elle Girilen Maç Olayları <span class="manual-tag">Elle</span></h3>
         <div id="manual-summary-rows"></div>
@@ -893,7 +914,8 @@
     { txt: TEAM_NAMES["Team B"], cls: "badge-b" },
     { txt: "Süre: " + durMin },
     { txt: meta.fps ? (meta.fps + " fps") : "FPS -" },
-    { txt: meta.is_calibrated ? "Kalibrasyon: Metre" : "Kalibrasyon: Yok" },
+    { txt: (DATA.tv_passes && DATA.tv_passes.status === "ok") ? "Analiz: Görüntü Üzerinden"
+           : (meta.is_calibrated ? "Kalibrasyon: Metre" : "Kalibrasyon: Yok") },
   ];
   if (meta.profile) badges.push({ txt: "Profil: " + meta.profile });
   badges.forEach(function (b) {
@@ -1510,6 +1532,67 @@
         cNote.textContent = carryData.note;
       }
     }
+  }
+
+  // Goruntu uzeri pas anlari (tribun / TV acisi, yaklasik)
+  const tvPass = DATA.tv_passes || null;
+  if (tvPass && tvPass.status === "ok") {
+    const tBlock = document.getElementById("summary-tvpass-block");
+    const tBody = document.getElementById("summary-tvpass-tbody");
+    if (tBlock && tBody) {
+      tBlock.style.display = "block";
+      const cov = isValidVal(tvPass.ball_coverage) ? ("%" + (Number(tvPass.ball_coverage) * 100).toFixed(1)) : '<span class="na-txt">veri yok</span>';
+      [
+        ["Pas Anı", fmtMetric(tvPass.pass_moments, "", 0)],
+        ["Dakika Başına", fmtMetric(tvPass.per_minute, "", 1)],
+        ["Topun Görüldüğü Kare Oranı", cov],
+        ["Analiz Süresi", fmtMetric(tvPass.duration_sec, " sn", 0)],
+      ].forEach(function (r) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td>" + r[0] + "</td><td>" + r[1] + "</td>";
+        tBody.appendChild(tr);
+      });
+      const ts = (tvPass.times_sec || []).map(function (t) {
+        const m = Math.floor(t / 60), s = Math.floor(t % 60);
+        return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+      });
+      document.getElementById("summary-tvpass-times").textContent = ts.length ? ("Anlar: " + ts.join(", ")) : "";
+      const tp = tvPass.team_passes;
+      if (tp && Array.isArray(tp.teams)) {
+        document.getElementById("summary-tvpass-teams").style.display = "block";
+        const tb = document.getElementById("summary-tvpass-teams-tbody");
+        tp.teams.forEach(function (t) {
+          const dec = (t.accurate || 0) + (t.inaccurate || 0);
+          const rate = dec > 0 ? ("%" + Math.round(100 * t.accurate / dec) + " (" + dec + " pasta)") : '<span class="na-txt">karar yok</span>';
+          const sw = /^#[0-9a-fA-F]{6}$/.test(t.color_hex || "")
+            ? '<span style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:middle;border:1px solid #888;background:' + t.color_hex + '"></span>' : "";
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + sw + String(t.name || "").replace(/[<>&"]/g, "") + "</td><td>" + t.passes + "</td><td>" + t.accurate + "</td><td>" + t.inaccurate + "</td><td>" + rate + "</td>";
+          tb.appendChild(tr);
+        });
+        document.getElementById("summary-tvpass-teams-extra").textContent =
+          "Karambol (sayılmadı): " + tp.scramble_moments + " an · Takımı belirlenemeyen: " + tp.unknown_team + " an. " + (tp.note || "");
+      }
+      if (tvPass.note) {
+        const tNote = document.getElementById("summary-tvpass-note");
+        tNote.style.display = "block";
+        tNote.textContent = tvPass.note;
+      }
+    }
+    // Tribun / TV modu: metreye (saha kalibrasyonuna) dayanan tablolar bu videoda guvenilir degil -> gizle
+    ["summary-rows", "summary-ppda-note", "advanced-passing-block", "summary-duels-block",
+     "summary-carries-block"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = "none";
+    });
+    const sh = document.querySelector("#tab-summary .summary-header");
+    if (sh) sh.style.display = "none";
+    ["passes", "pressing"].forEach(function (t) {
+      const b = document.querySelector('.tab-btn[data-tab="' + t + '"]');
+      if (b) b.style.display = "none";
+    });
+    const sumBtn = document.querySelector('.tab-btn[data-tab="summary"]');
+    if (sumBtn) sumBtn.click();
   }
 
   // Elle girilen olaylar (P4-4): ozet + form + CSV indirme

@@ -6,6 +6,7 @@ Tek dosya (self-contained) etkileşimli maç raporu (`match_report.html`) üreti
 gerekli olay ve özet verilerini JSON olarak gömer.
 """
 
+import csv
 import json
 import os
 import re
@@ -150,7 +151,73 @@ def _compact_team_shape(team_shape: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def build_report_payload(run_dir: str) -> Dict[str, Any]:
+def _extract_tv_passes(run_dir: str, tv_dir: Optional[str] = None) -> Dict[str, Any]:
+    """`utils/tv_pass_analysis.py` çıktısından görüntü üzeri pas anlarını okur (yaklaşık).
+
+    Klasör yoksa ya da özet okunamazsa ``status="not_available"`` döner; sayı uydurulmaz.
+    """
+    folder = tv_dir or os.path.join(run_dir, getattr(config, "EXPORT_TV_PASS_DIRNAME", "tv_passes"))
+    summary_path = os.path.join(folder, "summary.json")
+    moments_path = os.path.join(folder, "pass_moments.csv")
+    if not (os.path.isfile(summary_path) and os.path.isfile(moments_path)):
+        return {"status": "not_available", "note": "Görüntü üzeri pas analizi çalıştırılmamış."}
+    try:
+        with open(summary_path, "r", encoding="utf-8") as fh:
+            summ = json.load(fh)
+        with open(moments_path, "r", encoding="utf-8", newline="") as fh:
+            times = [round(float(r["time_sec"]), 2) for r in csv.DictReader(fh)]
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "not_available", "note": f"Görüntü üzeri pas özeti okunamadı: {exc}"}
+    fps = float(summ.get("fps") or 0)
+    frames = int(summ.get("frames") or 0)
+    duration_sec = round(frames / fps, 1) if fps > 0 and frames > 0 else None
+    per_min = round(len(times) / (duration_sec / 60.0), 1) if duration_sec else None
+    teams_raw = summ.get("team_passes") or None
+    team_block = None
+    if teams_raw and isinstance(teams_raw.get("teams"), list):
+        team_block = {
+            "normal_passes": int(teams_raw.get("normal_passes") or 0),
+            "scramble_moments": int(teams_raw.get("scramble_moments") or 0),
+            "unknown_team": int(teams_raw.get("unknown_team") or 0),
+            "teams": [
+                {
+                    "name": f"Takım {'AB'[k]}",
+                    "color_hex": t.get("color_hex"),
+                    "passes": int(t.get("passes") or 0),
+                    "accurate": int(t.get("accurate") or 0),
+                    "inaccurate": int(t.get("inaccurate") or 0),
+                }
+                for k, t in enumerate(teams_raw["teams"][:2])
+            ],
+            "note": (
+                "Takım forma renginden (topa yakın oyuncular iki renk grubuna ayrılarak) bulunur. "
+                "Topun dibinde iki takımdan oyuncu olan anlar karambol sayılır ve pas sayımına girmez. "
+                "İsabet: pası atan takım sonraki pası da atıyorsa isabetli; top karambole gidiyorsa karar verilmez. "
+                "Doğrulama (ürünün kendi bulduğu pas anları, elle etiket; Rochdale 10 dk + 3 CC BY klip): sayılan "
+                "paslarda takım 68/70 doğru; iki an da gerçek pas olduğunda isabet kararı 31/32 doğru. Ancak "
+                "isabet kararlarının yaklaşık yarısında anlardan biri yanlış alarm (ör. oyun dururken topa dokunuş); "
+                "bu yüzden isabet oranı kaba bir göstergedir. Karambol filtresi etiketli karambollerin 19/29'unu, "
+                "normal pasların da 12/78'ini eler."
+            ),
+        }
+    return {
+        "status": "ok",
+        "approximate": True,
+        "team_passes": team_block,
+        "pass_moments": len(times),
+        "per_minute": per_min,
+        "duration_sec": duration_sec,
+        "ball_coverage": summ.get("ball_coverage"),
+        "times_sec": times,
+        "note": (
+            "Topun yön değiştirdiği / hızlandığı anlardan (kamera kayması düzeltilerek) bulunan pas anları"
+            + ("" if team_block else "; takım ve isabet ayrımı yok") + ". Doğrulama: Rochdale tribün çekimi 10 dk, elle işaretli 95 pasın 69'u "
+            "yakalandı, 24 yanlış alarm."
+        ),
+    }
+
+
+def build_report_payload(run_dir: str, tv_dir: Optional[str] = None) -> Dict[str, Any]:
     """Dışa aktarım klasöründeki özetlerden rapor JSON payload'ını oluşturur."""
     summary_path = os.path.join(run_dir, config.EXPORT_ANALYTICS_SUMMARY_FILENAME)
     if not os.path.isfile(summary_path):
@@ -300,6 +367,7 @@ def build_report_payload(run_dir: str) -> Dict[str, Any]:
         "team_shape": _compact_team_shape(analytics.get("team_shape") or {}),
         "xt_summary": _extract_xt_summary(run_dir),
         "manual_events": manual_events_payload,
+        "tv_passes": _extract_tv_passes(run_dir, tv_dir),
     }
     return _strip_urls(payload)
 
@@ -308,6 +376,7 @@ def build_match_report(
     run_dir: str,
     output_path: Optional[str] = None,
     template_path: Optional[str] = None,
+    tv_dir: Optional[str] = None,
 ) -> str:
     """
     Verilen çıktı klasöründen kendi kendine yeten `match_report.html` dosyasını üretir.
@@ -316,7 +385,7 @@ def build_match_report(
     with open(tpl_path, "r", encoding="utf-8") as fh:
         template_html = fh.read()
 
-    payload = build_report_payload(run_dir)
+    payload = build_report_payload(run_dir, tv_dir=tv_dir)
     json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     # </script> vb. kapatma dizilerini güvenli kaçışa al
     safe_json = json_str.replace("</", "<\\/")

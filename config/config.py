@@ -492,6 +492,8 @@ EXPORT_HOMOGRAPHY_LOG_FILENAME = "homography_log.csv"
 EXPORT_CALIBRATION_SUMMARY_FILENAME = "calibration_summary.json"
 EXPORT_MATCH_REPORT_FILENAME = "match_report.html"
 EXPORT_MANUAL_EVENTS_FILENAME = "manual_events.csv"
+# utils/tv_pass_analysis.py çıktısı (summary.json + pass_moments.csv) bu alt klasörde aranır
+EXPORT_TV_PASS_DIRNAME = "tv_passes"
 EXPORT_MODEL_MANIFEST_FILENAME = "model_manifest.json"
 # P5-2: Olay bazli video klip kesimi ve toplanti klibi ayarlari
 EXPORT_CLIPS_DIRNAME = "clips"
