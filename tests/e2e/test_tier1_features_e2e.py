@@ -608,7 +608,7 @@ def test_f2_data_exporter_distance_summary_14_columns(isolated_export_dirs):
 
 def test_f3_player_tracker_inference_mode_and_scene_cut_hook(monkeypatch):
     monkeypatch.setattr(config, "HUMAN_CLASS_NAMES", {"player", "goalkeeper", "referee"})
-    tracker = PlayerTracker(n_init=1, embedder_gpu=False)
+    tracker = PlayerTracker(n_init=1, embedder_gpu=False, tracker_type="deepsort")
 
     inference_flags = []
     orig_update_tracks = tracker.tracker.update_tracks

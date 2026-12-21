@@ -191,7 +191,9 @@ TRACKER_EMBEDDER_HALF = True
 
 # 90 dakikalık maç ölçeklenebilirliği için takipçi tipi ("deepsort" veya "bytetrack")
 # ve DeepSORT görünüm embedding hesaplama adımı (1 = her kare, >1 = ara karelerde Kalman+IoU)
-TRACKER_TYPE = "deepsort"
+# 2026-12-22 A/B (taktik 10 dk): ByteTrack 35 dk / DeepSORT 73 dk; insan etiketli 34 pasta 33 / 32,
+# iz ortanca ömrü 3,9 / 3,5 sn, A2 aynı. Varsayılan ByteTrack; görünüm tabanlı takip için --tracker deepsort.
+TRACKER_TYPE = "bytetrack"
 TRACKER_EMBEDDING_STRIDE = 1
 TRACKER_MAX_IOU_DISTANCE = 0.7
 TRACKER_HIGH_CONF_THRESH = 0.45

@@ -144,7 +144,7 @@ Sayfada birden çok video varsa ilki alınır. Sayfada indirilebilir video yoksa
 - `--no-csv` / `--no-sql`: İsteğe bağlı olarak CSV veya SQLite çıktılarından birini devre dışı bırakır.
 - `--export-dir DİZİN`: Tüm veri, ısı haritası ve ML rapor çıktılarının yazılacağı hedef klasörü belirler (varsayılan: `data/exports`).
 - `--flush-interval N`: Kare-kare takip verilerini her `N` karede bir SQLite (WAL modu) ve CSV'ye akıtarak RAM kullanımını sabit tutar (varsayılan: `2500`, `0` = sadece video sonunda yaz).
-- `--tracker {deepsort,bytetrack}`: Oyuncu takipçisi seçimi (`deepsort` = görünüm + hareket, `bytetrack` = yüksek hızlı Kalman + IoU).
+- `--tracker {deepsort,bytetrack}`: Oyuncu takipçisi seçimi (varsayılan `bytetrack`; `deepsort` = görünüm + hareket, `bytetrack` = yüksek hızlı Kalman + IoU).
 - `--embedding-stride N`: DeepSORT modunda görünüm embedding çıkarma aralığı (`1` = her kare, `>1` = ara karelerde hızlı IoU eşleştirme).
 - `--batch-size N`: YOLO çıkarımı için batch boyutu (varsayılan: CUDA aktifse `8`, CPU'da `1`; CUDA OOM durumunda otomatik yarıya bölerek kurtarır).
 - `--max-frames N`: Hızlı test/önizleme için yalnızca ilk `N` kareyi işler.
