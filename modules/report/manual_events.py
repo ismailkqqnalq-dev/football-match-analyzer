@@ -87,6 +87,14 @@ def _csv_safe(value: Any) -> str:
     return text
 
 
+def _csv_unsafe(value: Any) -> str:
+    """_csv_safe'in tersi: yazarken eklenen koruma tırnağını okurken geri alır."""
+    text = "" if value is None else str(value)
+    if len(text) >= 2 and text[0] == "'" and text[1] in ("=", "+", "-", "@", "\t", "\r"):
+        return text[1:]
+    return text
+
+
 def read_manual_events_csv(csv_path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
     """
     `manual_events.csv` dosyasını okur; geçersiz satırları uyararak atlar ve
@@ -142,9 +150,9 @@ def read_manual_events_csv(csv_path: str) -> Tuple[List[Dict[str, Any]], List[st
                 "time_sec": round(t_sec, 2),
                 "event_type": ev_type,
                 "team": team,
-                "track_id": row.get("track_id", ""),
-                "player_name": row.get("player_name", ""),
-                "note": row.get("note", ""),
+                "track_id": _csv_unsafe(row.get("track_id", "")),
+                "player_name": _csv_unsafe(row.get("player_name", "")),
+                "note": _csv_unsafe(row.get("note", "")),
             })
 
     events.sort(key=lambda e: e["time_sec"])

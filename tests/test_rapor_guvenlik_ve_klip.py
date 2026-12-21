@@ -146,3 +146,17 @@ def test_klip_video_disi_olay_atlanir_ve_bozuk_alan_satiri_dusurmez(tmp_path):
     with pytest.raises(ValueError):
         export_playlist_video(vid, [outside], str(tmp_path / "none.mp4"), pre_sec=0.5, post_sec=0.5)
     assert not os.path.exists(str(tmp_path / "none.mp4"))
+
+
+def test_manual_events_csv_round_trip_keeps_original_text(tmp_path):
+    from modules.report.manual_events import read_manual_events_csv, write_manual_events_csv
+
+    csv_path = str(tmp_path / "manual_events.csv")
+    events = [{"time_sec": 10.0, "event_type": "foul", "team": "Team A",
+               "track_id": "", "player_name": "@ali", "note": "-pres yok"}]
+    write_manual_events_csv(csv_path, events)
+    raw = open(csv_path, encoding="utf-8").read()
+    assert "'-pres yok" in raw and "'@ali" in raw
+    read_back, _ = read_manual_events_csv(csv_path)
+    assert read_back[0]["note"] == "-pres yok"
+    assert read_back[0]["player_name"] == "@ali"
