@@ -466,7 +466,7 @@ PITCH_RFDETR_RANSAC_PX = 15.0             # 19-nokta RF-DETR tahminleri için RA
 PITCH_RFDETR_MAX_REPROJ_ERR_PX = 20.0     # RF-DETR inlier ortalama yeniden izdüşüm hatası üst sınırı (piksel)
 PITCH_RFDETR_MAX_REPROJ_ERR_M = 2.5       # RF-DETR inlier ortalama yeniden izdüşüm hatası üst sınırı (metre)
 PITCH_RFDETR_MIN_ORIENT_COS = 0.08        # yayın/tribün kamerası yönelim eşiği (cos(dX/du), cos(dY/dv) > bu değer)
-PITCH_RFDETR_LINE_REFINE_ENABLED = False     # pitch_kp_v6 ölçümünde çizgi iyileştirme metre hatasını artırdı (test 0,61→0,74 m)
+PITCH_RFDETR_LINE_REFINE_ENABLED = False     # pitch_eval_v2 (58 kare) ölçümünde v7 için çizgi iyileştirme kazanç sağlamadı (medyan 1,35→1,45 m)
 PITCH_RFDETR_LINE_REFINE_MAX_KP_SHIFT_M = 2.0  # çizgi iyileştirme sonrası anahtar noktaların medyan kayma sınırı (m)
 
 # A2: Saha çizgisine oturtma — model tablosunu beyaz çizgilere hizalayan ince ayar (modules/pitch_line_refiner.py)

@@ -17,8 +17,8 @@ cinsinden ölçer.
     $env:PYTHONUTF8="1"
     $env:PYTHONIOENCODING="utf-8"
     C:\\football_data\\venvs\\rfdetr\\Scripts\\python.exe utils\\evaluate_rfdetr_pitch.py ^
-        --dataset-dir C:\\football_data\\datasets\\pitch_kp_v6 ^
-        --weights C:\\football_data\\rfdetr_runs\\pitch_kp_v6\\checkpoint_best_total.pth ^
+        --dataset-dir C:\\football_data\\datasets\\pitch_eval_v2 ^
+        --weights C:\\football_data\\rfdetr_runs\\pitch_kp_v7\\checkpoint_best_total.pth ^
         --device cuda --compare-line-refine
 """
 

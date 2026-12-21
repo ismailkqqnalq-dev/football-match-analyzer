@@ -11,7 +11,7 @@ ana ortamın (`ultralytics`) bağımlılıklarına dokunmaz.
 Örnek kullanım (Windows PowerShell):
     $env:PYTHONUTF8="1"
     $env:PYTHONIOENCODING="utf-8"
-    $env:FOOTBALL_RFDETR_PITCH_MODEL_PATH="C:\\football_data\\rfdetr_runs\\pitch_kp_v6\\checkpoint_best_total.pth"
+    $env:FOOTBALL_RFDETR_PITCH_MODEL_PATH="C:\\football_data\\rfdetr_runs\\pitch_kp_v7\\checkpoint_best_total.pth"
     C:\\football_data\\venvs\\rfdetr\\Scripts\\python.exe utils\\pitch_keypoints_rfdetr.py ^
         --input mac.mp4 --output pitch_kps.json --step 5 --device cuda
 """
