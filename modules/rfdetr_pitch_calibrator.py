@@ -306,7 +306,7 @@ class RFDETRPitchCalibrator:
         }
 
         use_refine = bool(
-            line_refine if line_refine is not None else getattr(config, "PITCH_LINE_REFINE_ENABLED", True)
+            line_refine if line_refine is not None else getattr(config, "PITCH_RFDETR_LINE_REFINE_ENABLED", False)
         )
         self.line_refiner: Optional[PitchLineRefiner] = PitchLineRefiner() if use_refine else None
 
