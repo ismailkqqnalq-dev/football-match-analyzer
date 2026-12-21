@@ -99,6 +99,10 @@ MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi (örn. GitHub Rel
 # Saha anahtar nokta (32 keypoint) YOLO-Pose kalibrasyon modeli (Phase A2)
 PITCH_KEYPOINT_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_pose.pt")
 PITCH_KEYPOINT_MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi
+# RF-DETR 19-nokta (yarı saha) saha kalibrasyon modeli (ayrı venv-tv ortamında çıkarım)
+RFDETR_PITCH_MODEL_PATH = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_PATH") or ""
+PITCH_KEYPOINT_SOURCE = "yolo_pose"  # "yolo_pose" (varsayılan) | "rfdetr_json"
+PITCH_KEYPOINT_JSON_PATH = os.environ.get("FOOTBALL_PITCH_KEYPOINT_JSON_PATH") or ""
 
 # YOLO çıkarım (inference) çözünürlüğü, FP16 ve batch ayarları
 DETECTION_IMG_SIZE = 960
@@ -455,6 +459,16 @@ PITCH_CALIBRATION_RANSAC_PX = 8.0
 PITCH_CALIBRATION_MAX_REPROJ_ERR_PX = 12.0
 PITCH_CALIBRATION_MAX_REPROJ_ERR_M = 2.0
 
+# RF-DETR 19-nokta (yarı saha) JSON kalibrasyonu ayarları
+PITCH_RFDETR_SIDE_RATIO = 2.0             # ikinci en iyi yarı, en iyinin bu katından küçükse kare belirsiz sayılır
+PITCH_RFDETR_MAX_FRAME_GAP = 0            # 0 = yalnızca aynı kare indeksi; >0 = en yakın tahmin için en fazla kare farkı
+PITCH_RFDETR_RANSAC_PX = 15.0             # 19-nokta RF-DETR tahminleri için RANSAC eşiği (piksel)
+PITCH_RFDETR_MAX_REPROJ_ERR_PX = 20.0     # RF-DETR inlier ortalama yeniden izdüşüm hatası üst sınırı (piksel)
+PITCH_RFDETR_MAX_REPROJ_ERR_M = 2.5       # RF-DETR inlier ortalama yeniden izdüşüm hatası üst sınırı (metre)
+PITCH_RFDETR_MIN_ORIENT_COS = 0.08        # yayın/tribün kamerası yönelim eşiği (cos(dX/du), cos(dY/dv) > bu değer)
+PITCH_RFDETR_LINE_REFINE_ENABLED = False     # pitch_kp_v6 ölçümünde çizgi iyileştirme metre hatasını artırdı (test 0,61→0,74 m)
+PITCH_RFDETR_LINE_REFINE_MAX_KP_SHIFT_M = 2.0  # çizgi iyileştirme sonrası anahtar noktaların medyan kayma sınırı (m)
+
 # A2: Saha çizgisine oturtma — model tablosunu beyaz çizgilere hizalayan ince ayar (modules/pitch_line_refiner.py)
 PITCH_LINE_REFINE_ENABLED = True
 PITCH_LINE_REFINE_LOOSE_RANSAC_PX = 25.0     # ek başlangıç adayı: gevşek RANSAC (model noktaları 20-50 px sapabiliyor)
@@ -576,6 +590,55 @@ PITCH_KEYPOINTS_32_METERS = (
     (105.0, 68.0),                                      # 29: bottom_right_corner
     (52.5 - CENTER_CIRCLE_RADIUS_M, 34.0),              # 30: center_circle_left (43.35, 34.0)
     (52.5 + CENTER_CIRCLE_RADIUS_M, 34.0),              # 31: center_circle_right (61.65, 34.0)
+)
+
+# RF-DETR 19-nokta yarı saha şablonu (0..18).
+# Şablon koordinatları: (x: 0..68 m kale genişliği, y: 0..52.5 m kale çizgisinden orta çizgiye).
+# Tam saha (0..105 x 0..68 m) dönüşümü:
+#   sol yarı ("L"): (y, 68 - x)
+#   sağ yarı ("R"): (105 - y, x)
+PITCH_KEYPOINT_NAMES_19 = (
+    "corner_left",               # 0
+    "box_goalline_left",         # 1
+    "goalarea_goalline_left",    # 2
+    "goalarea_goalline_right",   # 3
+    "box_goalline_right",        # 4
+    "corner_right",              # 5
+    "goalarea_front_left",       # 6
+    "goalarea_front_right",      # 7
+    "penalty_spot",              # 8
+    "box_front_left",            # 9
+    "arc_left",                  # 10
+    "arc_right",                 # 11
+    "box_front_right",           # 12
+    "circle_near",               # 13
+    "halfway_end_left",          # 14
+    "circle_halfway_left",       # 15
+    "center_spot",               # 16
+    "circle_halfway_right",      # 17
+    "halfway_end_right",         # 18
+)
+
+PITCH_KEYPOINTS_19_HALF_METERS = (
+    (0.0, 0.0),                                         # 0: corner_left
+    (13.84, 0.0),                                       # 1: box_goalline_left
+    (24.84, 0.0),                                       # 2: goalarea_goalline_left
+    (43.16, 0.0),                                       # 3: goalarea_goalline_right
+    (54.16, 0.0),                                       # 4: box_goalline_right
+    (68.0, 0.0),                                        # 5: corner_right
+    (24.84, 5.5),                                       # 6: goalarea_front_left
+    (43.16, 5.5),                                       # 7: goalarea_front_right
+    (34.0, 11.0),                                       # 8: penalty_spot
+    (13.84, 16.5),                                      # 9: box_front_left
+    (34.0 - _PENALTY_ARC_HALF_CHORD_M, 16.5),           # 10: arc_left (26.6875, 16.5)
+    (34.0 + _PENALTY_ARC_HALF_CHORD_M, 16.5),           # 11: arc_right (41.3125, 16.5)
+    (54.16, 16.5),                                      # 12: box_front_right
+    (34.0, 52.5 - CENTER_CIRCLE_RADIUS_M),              # 13: circle_near (34.0, 43.35)
+    (0.0, 52.5),                                        # 14: halfway_end_left
+    (34.0 - CENTER_CIRCLE_RADIUS_M, 52.5),              # 15: circle_halfway_left (24.85, 52.5)
+    (34.0, 52.5),                                       # 16: center_spot
+    (34.0 + CENTER_CIRCLE_RADIUS_M, 52.5),              # 17: circle_halfway_right (43.15, 52.5)
+    (68.0, 52.5),                                       # 18: halfway_end_right
 )
 
 # Kuş bakışı 2D saha görselleştirmesi (minimap) boyutları (piksel).
@@ -711,6 +774,7 @@ SECURITY_ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".avi", ".mkv"}
 SECURITY_ENFORCE_MODEL_DIR_WHITELIST = True
 SECURITY_MODEL_SHA256 = os.environ.get("FOOTBALL_MODEL_SHA256") or None
 SECURITY_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_PITCH_MODEL_SHA256") or None
+SECURITY_RFDETR_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_SHA256") or None
 SECURITY_ALLOWED_OFFICIAL_YOLO_BASENAMES = {
     "yolov8n.pt", "yolov8s.pt", "yolov8m.pt", "yolov8l.pt", "yolov8x.pt",
     "yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt",
