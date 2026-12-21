@@ -51,6 +51,42 @@ def _normalize_team(raw: Any) -> str:
     return _TEAM_ALIASES.get(str(raw).strip().lower(), "")
 
 
+def _parse_time_sec(raw: Any) -> float:
+    """'12.5', '12,5', 'm:ss' ve 'mm:ss' (ya da h:mm:ss) biçimlerini saniyeye çevirir; hatada nan."""
+    text = str(raw if raw is not None else "").strip()
+    try:
+        if ":" in text:
+            parts = text.split(":")
+            if len(parts) not in (2, 3):
+                return float("nan")
+            nums = [float(p.strip().replace(",", ".")) for p in parts]
+            if any(n < 0 or not math.isfinite(n) for n in nums):
+                return float("nan")
+            total = 0.0
+            for n in nums:
+                total = total * 60.0 + n
+            return total
+        return float(text.replace(",", "."))
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def _normalize_event_type(raw: Any) -> str:
+    text = str(raw if raw is not None else "").strip().lower()
+    if text in _ALLOWED_EVENT_SET:
+        return text
+    candidate = "_".join(text.replace("-", " ").split())
+    return candidate if candidate in _ALLOWED_EVENT_SET else text
+
+
+def _csv_safe(value: Any) -> str:
+    """CSV formül enjeksiyonuna karşı: = + - @ ile başlayan hücrenin başına ' ekler."""
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def read_manual_events_csv(csv_path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
     """
     `manual_events.csv` dosyasını okur; geçersiz satırları uyararak atlar ve
@@ -81,17 +117,14 @@ def read_manual_events_csv(csv_path: str) -> Tuple[List[Dict[str, Any]], List[st
                 continue
 
             raw_time = row.get("time_sec", "")
-            try:
-                t_sec = float(raw_time)
-            except (TypeError, ValueError):
-                t_sec = float("nan")
+            t_sec = _parse_time_sec(raw_time)
             if not math.isfinite(t_sec) or t_sec < 0.0:
                 msg = f"Satır {row_num} atlandı: geçersiz time_sec ('{raw_time}')."
                 warnings.warn(msg, UserWarning, stacklevel=2)
                 warn_list.append(msg)
                 continue
 
-            ev_type = row.get("event_type", "").lower()
+            ev_type = _normalize_event_type(row.get("event_type", ""))
             if ev_type not in _ALLOWED_EVENT_SET:
                 msg = f"Satır {row_num} atlandı: geçersiz event_type ('{ev_type}')."
                 warnings.warn(msg, UserWarning, stacklevel=2)
@@ -130,11 +163,11 @@ def write_manual_events_csv(csv_path: str, events: List[Dict[str, Any]]) -> str:
         for ev in events:
             writer.writerow({
                 "time_sec": ev.get("time_sec", ""),
-                "event_type": str(ev.get("event_type", "")).strip().lower(),
-                "team": ev.get("team", ""),
-                "track_id": "" if ev.get("track_id") is None else str(ev.get("track_id")),
-                "player_name": "" if ev.get("player_name") is None else str(ev.get("player_name")),
-                "note": "" if ev.get("note") is None else str(ev.get("note")),
+                "event_type": _csv_safe(str(ev.get("event_type", "")).strip().lower()),
+                "team": _csv_safe(ev.get("team", "")),
+                "track_id": _csv_safe(ev.get("track_id")),
+                "player_name": _csv_safe(ev.get("player_name")),
+                "note": _csv_safe(ev.get("note")),
             })
     return csv_path
 

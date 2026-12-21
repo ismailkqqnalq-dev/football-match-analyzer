@@ -94,6 +94,8 @@ def main(argv=None):
             f"[Klip] Toplantı videosu oluşturuldu: {res['output_path']} "
             f"({res['clip_count']} klip, {res['duration_sec']} sn)"
         )
+        for w in res.get("warnings") or []:
+            print(f"[Klip] Uyarı: {w}")
         result["playlist"] = res
 
     if args.split_dir:
@@ -109,6 +111,9 @@ def main(argv=None):
                 post_sec=args.post_sec,
                 draw_banner=draw_banner,
             )
+            if info.get("skipped"):
+                print(f"[Klip] Atlandı (#{idx}): {info.get('warning')}")
+                continue
             split_paths.append(info["output_path"])
         print(f"[Klip] {len(split_paths)} ayrı klip yazıldı: {args.split_dir}")
         result["split_clips"] = split_paths
