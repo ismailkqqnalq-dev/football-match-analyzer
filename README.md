@@ -231,6 +231,31 @@ Roboflow API anahtarı yalnızca ortam değişkeniyle verilir, hiçbir dosyaya y
 3. Betik en iyi ağırlığı `models/football_pitch_pose.pt` olarak kaydeder, SHA-256 özetini ve
    `$env:FOOTBALL_PITCH_MODEL_SHA256` / `SECURITY_PITCH_MODEL_SHA256` satırlarını yazdırır.
 
+### RF-DETR (19 nokta, yarı saha) ile otomatik saha kalibrasyonu
+YOLO-Pose yerine RF-DETR Keypoint Preview (19 nokta, yarı saha şablonu) modeliyle otomatik saha
+kalibrasyonu iki adımda çalışır. RF-DETR ayrı `venv-tv` (`requirements-tv.txt`) ortamında çalıştığı
+için ana ortamdaki `ultralytics` bağımlılıklarına dokunulmaz; `.pth` ağırlık dosyası repoya
+kopyalanmaz (`--weights` veya `FOOTBALL_RFDETR_PITCH_MODEL_PATH` ile verilir, isteğe bağlı olarak
+`--sha256` / `FOOTBALL_RFDETR_PITCH_MODEL_SHA256` ile SHA-256 bütünlüğü doğrulanır):
+
+1. **`venv-tv` ortamında kare bazlı 19-nokta JSON üretin** (varsayılan her 5 karede bir):
+   ```powershell
+   $env:PYTHONUTF8 = "1"
+   $env:PYTHONIOENCODING = "utf-8"
+   venv-tv\Scripts\python utils\pitch_keypoints_rfdetr.py --input data\input_videos\mac.mp4 --output data\exports\pitch_kps.json --weights C:\yol\checkpoint_best_total.pth --step 5 --device cuda
+   ```
+2. **Ana ortamda `rfdetr_json` kaynağıyla pipeline'ı çalıştırın** (varsayılan kaynak `yolo_pose` olarak korunur):
+   ```powershell
+   python main.py --input data\input_videos\mac.mp4 --pitch-keypoint-source rfdetr_json --pitch-keypoints-json data\exports\pitch_kps.json --export-dir data\exports\mac
+   ```
+   Aynı ayarlar `config/config.py` içinde `PITCH_KEYPOINT_SOURCE = "rfdetr_json"` ve
+   `PITCH_KEYPOINT_JSON_PATH` ile de verilebilir. Kalibratör (`RFDETRPitchCalibrator`), modelin
+   vermediği yarı saha bilgisini (sol/sağ) her iki yarı için homografi kurup yönelim ve yeniden
+   izdüşüm hatası oranıyla (`PITCH_RFDETR_SIDE_RATIO = 2.0`) otomatik belirler; belirsiz kareleri
+   reddeder ve `HybridPitchCalibrator` üzerinden `pitch_x`/`pitch_y` koordinatlarını doldurur.
+   COCO etiketli veri setinde metre/piksel doğruluk ölçümü için `utils/evaluate_rfdetr_pitch.py`
+   kullanılabilir.
+
 ## TV Yayını Sahne Kesmesi ve Uzun Çekim Kayma (Drift) Dayanıklılığı (Adım 5)
 - **Çok Sinyalli Kesme ve Kademeli Geçiş (Dissolve) Tespiti**: `CameraMotionTracker`, gri/HSV histogram korelasyonu, kenar yoğunluğu, yeşil çim oranı ve optical flow RANSAC inlier oranını birlikte değerlendirerek sert kesmeleri, yakın çekim tekrarları ve kademeli geçişleri (fade/dissolve) yakalar.
 - **Ana Kameraya Dönüşte Otomatik Yeniden Hizalanma (Recovery)**: Tekrar veya yakın çekim sırasında `update()` güvenli biçimde `None` döndürür (sahte saha koordinatı üretilmez); yayın ana taktik kameraya döndüğünde ORB anahtar kare bankası (`_keyframe_bank`) ile kalibrasyon koordinat sistemine otomatik olarak yeniden kilitlenir.

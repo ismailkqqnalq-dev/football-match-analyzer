@@ -44,6 +44,7 @@ from modules.pitch_calibrator import (
     HomographyLogWriter,
     HybridPitchCalibrator,
 )
+from modules.rfdetr_pitch_calibrator import RFDETRPitchCalibrator
 from modules.data_exporter import DataExporter
 from modules.match_analytics import MatchAnalyzer
 from modules.ml_analyzer import MLAnalyzer
@@ -133,6 +134,18 @@ def parse_args(argv=None):
         help="Otomatik saha anahtar nokta (keypoint) kalibrasyonunu devre dışı bırak"
     )
     parser.add_argument(
+        "--pitch-keypoint-source",
+        choices=["yolo_pose", "rfdetr_json"],
+        default=None,
+        help="Otomatik saha kalibrasyon anahtar nokta kaynağı: 'yolo_pose' (varsayılan) veya 'rfdetr_json'"
+    )
+    parser.add_argument(
+        "--pitch-keypoints-json",
+        type=str,
+        default=None,
+        help="RF-DETR önceden hesaplanmış 19-nokta saha JSON dosyası yolu (--pitch-keypoint-source rfdetr_json için)"
+    )
+    parser.add_argument(
         "--no-homography-log", action="store_true",
         help="Kare bazında kalibrasyon kaydını (homography_log.csv) yazmayı atla"
     )
@@ -187,6 +200,27 @@ def main():
     team_classifier = TeamClassifier()
 
     # --- Adım 5 / Phase A2 için: PerspectiveTransformer, CameraMotionTracker & Otomatik Kalibrasyon ---
+    pitch_json_arg = getattr(args, "pitch_keypoints_json", None)
+    pitch_source_arg = getattr(args, "pitch_keypoint_source", None)
+    if pitch_source_arg is not None:
+        pitch_keypoint_source = str(pitch_source_arg).strip().lower()
+    elif pitch_json_arg:
+        pitch_keypoint_source = "rfdetr_json"
+    else:
+        pitch_keypoint_source = str(getattr(config, "PITCH_KEYPOINT_SOURCE", "yolo_pose")).strip().lower()
+    if pitch_keypoint_source not in ("yolo_pose", "rfdetr_json"):
+        print(
+            f"[HATA] Geçersiz saha anahtar nokta kaynağı: {pitch_keypoint_source!r} "
+            "(geçerli: 'yolo_pose', 'rfdetr_json')",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    pitch_keypoints_json = (
+        pitch_json_arg
+        if pitch_json_arg is not None
+        else str(getattr(config, "PITCH_KEYPOINT_JSON_PATH", "") or "")
+    )
+
     manual_points_configured = bool(getattr(config, "SOURCE_CALIBRATION_POINTS", None))
     auto_cal_requested = (
         (not manual_points_configured)
@@ -206,7 +240,13 @@ def main():
                 "öncelikli olarak aktif."
             )
     elif auto_cal_requested:
-        auto_calibrator = AutoPitchCalibrator()
+        if pitch_keypoint_source == "rfdetr_json":
+            auto_calibrator = RFDETRPitchCalibrator(
+                json_path=pitch_keypoints_json,
+                frame_step=frame_step,
+            )
+        else:
+            auto_calibrator = AutoPitchCalibrator()
         if auto_calibrator.is_available:
             hybrid_calibrator = HybridPitchCalibrator(
                 calibrator=auto_calibrator,
@@ -215,12 +255,12 @@ def main():
             )
             print(
                 f"[Kalibrasyon] Otomatik saha anahtar nokta kalibrasyonu aktif "
-                f"(yenileme={hybrid_calibrator.refresh_interval} kare, "
+                f"(kaynak={pitch_keypoint_source}, yenileme={hybrid_calibrator.refresh_interval} kare, "
                 f"yumuşak geçiş={hybrid_calibrator.smooth_frames} kare)."
             )
         else:
             print(
-                "\n[UYARI] Otomatik kalibrasyon modeli bulunamadı; kalibrasyonsuz "
+                "\n[UYARI] Otomatik kalibrasyon kaynağı hazır değil; kalibrasyonsuz "
                 "(T2) modda devam ediliyor. Saha koordinatları üretilmeyecek ve "
                 "minimap gösterilmeyecek.\n"
             )
@@ -409,6 +449,12 @@ def main():
                         "fps": round(float(effective_fps), 3),
                         "source_fps": round(float(source_fps), 3),
                         "frame_step": frame_step,
+                        "pitch_keypoint_source": pitch_keypoint_source,
+                        **(
+                            {"pitch_keypoints_json": os.path.basename(pitch_keypoints_json)}
+                            if pitch_keypoint_source == "rfdetr_json" and pitch_keypoints_json
+                            else {}
+                        ),
                     },
                 )
                 print(f"[Manifest] Model parmak izi kaydedildi: {manifest_path}")

@@ -23,6 +23,7 @@ Bu modül iki ana bileşen sunar:
            düzeltmeyi referans noktaları üzerinden yumuşak geçişle uygular.
 """
 
+import contextlib
 import csv
 from dataclasses import dataclass
 import math
@@ -32,17 +33,29 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
-import torch
-from ultralytics import YOLO
+
+try:
+    import torch
+except ImportError:  # pragma: no cover - ultralytics/torch olmayan hafif ortamlar
+    torch = None  # type: ignore[assignment]
+
+try:
+    from ultralytics import YOLO
+except ImportError:  # pragma: no cover - ultralytics olmayan ortamlar (ör. venv-tv)
+    YOLO = None  # type: ignore[assignment]
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 from modules.camera_motion_tracker import CameraMotionTracker
 from modules.perspective_transformer import PerspectiveTransformer
 from modules.pitch_line_refiner import PitchLineRefiner
-from modules.security import validate_model_weight_path
 
-_REAL_YOLO_MODULE = YOLO.__module__
+try:
+    from modules.security import validate_model_weight_path
+except ImportError:  # pragma: no cover - PyJWT olmayan hafif ortamlar (ör. venv-tv)
+    validate_model_weight_path = None  # type: ignore[assignment]
+
+_REAL_YOLO_MODULE = YOLO.__module__ if YOLO is not None else None
 
 
 @dataclass
@@ -57,6 +70,7 @@ class CalibrationResult:
     reproj_error_m: Optional[float] = None
     reason: str = ""
     line_inlier_ratio: Optional[float] = None  # çizgiye oturtma uygulandıysa: çizgiye oturan örnek oranı
+    side: Optional[str] = None  # yarı saha şablonunda seçilen taraf ("L" | "R" | None)
 
 
 # Nokta kümesinin kendisinin tablo kurmaya elverişsiz olduğu başarısızlıklar (çizgiye oturtma denenmez)
@@ -98,7 +112,8 @@ class AutoPitchCalibrator:
             else str(getattr(config, "PITCH_KEYPOINT_MODEL_PATH", os.path.join(config.MODELS_DIR, "football_pitch_pose.pt")))
         )
         raw_device = str(device if device is not None else getattr(config, "DEVICE", "cpu"))
-        if raw_device.startswith("cuda") and not torch.cuda.is_available():
+        cuda_ok = bool(torch is not None and torch.cuda.is_available())
+        if raw_device.startswith("cuda") and not cuda_ok:
             self.device = "cpu"
         else:
             self.device = raw_device
@@ -157,10 +172,18 @@ class AutoPitchCalibrator:
             self.is_available = True
             return
 
-        is_mock_yolo = getattr(YOLO, "__module__", "") != _REAL_YOLO_MODULE
+        is_mock_yolo = YOLO is not None and getattr(YOLO, "__module__", "") != _REAL_YOLO_MODULE
         if is_mock_yolo and str(self.model_path) == "dummy.pt":
             self.model = YOLO("dummy.pt")
             self.is_available = True
+            return
+
+        if YOLO is None:
+            self.unavailable_reason = "ultralytics paketi kurulu değil"
+            return
+
+        if validate_model_weight_path is None:
+            self.unavailable_reason = "güvenlik doğrulama modülü yüklenemedi"
             return
 
         validated_path = validate_model_weight_path(
@@ -189,7 +212,7 @@ class AutoPitchCalibrator:
             return None
         if isinstance(val, np.ndarray):
             return val
-        if isinstance(val, torch.Tensor):
+        if torch is not None and isinstance(val, torch.Tensor):
             return val.detach().cpu().numpy()
         if hasattr(val, "detach"):
             val = val.detach()
@@ -386,7 +409,8 @@ class AutoPitchCalibrator:
         if frame_h <= 0 or frame_w <= 0 or frame.size == 0:
             return None
 
-        with torch.inference_mode():
+        infer_ctx = torch.inference_mode() if torch is not None else contextlib.nullcontext()
+        with infer_ctx:
             results = self.model.predict(
                 source=frame,
                 conf=self.det_conf,
@@ -1599,6 +1623,9 @@ class HybridPitchCalibrator:
         cal_start = int(getattr(config, "CALIBRATION_FRAME_INDEX", 0))
         if frame_idx < cal_start:
             return None
+
+        if hasattr(self.calibrator, "set_frame_index"):
+            self.calibrator.set_frame_index(frame_idx)
 
         motion_matrix = self.motion_tracker.update(frame, raw_detections)
         scene_cut = bool(getattr(self.motion_tracker, "scene_cut_detected", False))
