@@ -34,7 +34,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from config import config
 from modules.video_processor import VideoProcessor
-from modules.detector import ObjectDetector, iter_frame_detections
+from modules.detector import ObjectDetector, RFDETRPlayerDetector, iter_frame_detections
 from modules.tracker import PlayerTracker, BallTracker
 from modules.team_classifier import TeamClassifier
 from modules.perspective_transformer import PerspectiveTransformer
@@ -48,6 +48,7 @@ from modules.rfdetr_pitch_calibrator import RFDETRPitchCalibrator
 from modules.data_exporter import DataExporter
 from modules.match_analytics import MatchAnalyzer
 from modules.ml_analyzer import MLAnalyzer
+from modules.security import SecurityViolationError
 from modules.url_input import VideoUrlError, resolve_input
 
 
@@ -154,6 +155,14 @@ def parse_args(argv=None):
         help="Top yolunu çok adaylı küresel yol seçimiyle bul (varsayılan: config.BALL_PATH_ENABLED)"
     )
     parser.add_argument(
+        "--player-detector", choices=["yolo", "rfdetr"], default=config.PLAYER_DETECTOR,
+        help="Oyuncu dedektörü: 'yolo' veya 'rfdetr' (tribün çekimi için; isteğe bağlı 'rfdetr' paketi ve ağırlığı gerekir)"
+    )
+    parser.add_argument(
+        "--player-conf", type=float, default=None,
+        help="RF-DETR oyuncu güven eşiği, 0-1 (varsayılan: config.RFDETR_PLAYER_CONFIDENCE)"
+    )
+    parser.add_argument(
         "--no-homography-log", action="store_true",
         help="Kare bazında kalibrasyon kaydını (homography_log.csv) yazmayı atla"
     )
@@ -185,7 +194,15 @@ def main():
     print("=" * 60)
 
     # --- Adım 2 için: YOLO dedektörünü bir kere yükle ---
-    detector = ObjectDetector()
+    use_rfdetr_players = getattr(args, "player_detector", "yolo") == "rfdetr"
+    if use_rfdetr_players:
+        try:
+            detector = RFDETRPlayerDetector(player_confidence=args.player_conf)
+        except (ImportError, FileNotFoundError, SecurityViolationError) as exc:
+            print(f"[HATA] {exc}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        detector = ObjectDetector()
     batch_size = (
         max(1, args.batch_size)
         if args.batch_size is not None
@@ -471,7 +488,7 @@ def main():
                 )
 
             try:
-                from modules.model_manifest import resolve_pitch_model_path, write_model_manifest
+                from modules.model_manifest import inspect_model_file, resolve_pitch_model_path, write_model_manifest
 
                 manifest_path = write_model_manifest(
                     export_dir=export_dir,
@@ -484,6 +501,16 @@ def main():
                         "source_fps": round(float(source_fps), 3),
                         "frame_step": frame_step,
                         "pitch_keypoint_source": pitch_keypoint_source,
+                        **(
+                            {
+                                "player_detector": {
+                                    **inspect_model_file(detector.player_model_path),
+                                    "confidence": detector.player_confidence,
+                                }
+                            }
+                            if use_rfdetr_players
+                            else {}
+                        ),
                         **(
                             {"pitch_keypoints_json": os.path.basename(pitch_keypoints_json)}
                             if pitch_keypoint_source == "rfdetr_json" and pitch_keypoints_json
