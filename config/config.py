@@ -109,6 +109,9 @@ DETECTION_IMG_SIZE = 960
 DETECTION_HALF = True
 DETECTION_BATCH_SIZE = 8
 
+# Video çözmeyi ayrı iş parçacığında yapıp sınırlı kuyruğa koyar (kare sayısı; 0 = kapalı)
+VIDEO_PREFETCH_QUEUE_SIZE = 12
+
 # Tespit güven eşiği: Bu değerin altındaki tespitler göz ardı edilir.
 DETECTION_CONFIDENCE_THRESHOLD = 0.3
 

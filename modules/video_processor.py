@@ -15,6 +15,8 @@ hiç dokunmamıza gerek kalmaz (Open/Closed Principle).
 """
 
 import os
+import queue
+import threading
 import cv2
 import numpy as np
 from typing import Generator, List, Dict, Optional
@@ -187,40 +189,95 @@ class VideoProcessor:
             frame -> BGR formatında NumPy dizisi (OpenCV varsayılanı)
         """
         frame_index = 0
-        step = max(1, int(getattr(self, "frame_step", 1)))
         total = self.total_frames if self.total_frames > 0 else None
 
         # tqdm ile terminalde ilerleme çubuğu gösteriyoruz
         progress_bar = tqdm(total=total, desc="Video okunuyor", unit="frame")
 
+        prefetch = int(getattr(config, "VIDEO_PREFETCH_QUEUE_SIZE", 0) or 0)
+        source = self._prefetch_frames(prefetch) if prefetch > 0 else self._decode_frames()
         try:
-            while True:
-                # cap.read() -> (başarı_bool, frame) döner (her çağrıda ayrı bellek tahsisi)
-                success, frame = self.cap.read()
-
-                if not success:
-                    # Video bitti veya bir okuma hatası oluştu
-                    break
-
+            for frame in source:
                 yield frame_index, frame
-
                 frame_index += 1
                 progress_bar.update(1)
-
-                if step > 1:
-                    eof = False
-                    for _ in range(step - 1):
-                        if hasattr(self.cap, "grab"):
-                            ok_skip = self.cap.grab()
-                        else:
-                            ok_skip, _ = self.cap.read()
-                        if not ok_skip:
-                            eof = True
-                            break
-                    if eof:
-                        break
         finally:
+            source.close()
             progress_bar.close()
+
+    # ----------------------------------------------------------------
+    def _decode_frames(self) -> Generator:
+        """Kareleri sırayla çözer; frame_step > 1 ise aradaki kareleri atlar (grab)."""
+        step = max(1, int(getattr(self, "frame_step", 1)))
+        while True:
+            # cap.read() -> (başarı_bool, frame) döner (her çağrıda ayrı bellek tahsisi)
+            success, frame = self.cap.read()
+
+            if not success:
+                # Video bitti veya bir okuma hatası oluştu
+                break
+
+            yield frame
+
+            if step > 1:
+                eof = False
+                for _ in range(step - 1):
+                    if hasattr(self.cap, "grab"):
+                        ok_skip = self.cap.grab()
+                    else:
+                        ok_skip, _ = self.cap.read()
+                    if not ok_skip:
+                        eof = True
+                        break
+                if eof:
+                    break
+
+    # ----------------------------------------------------------------
+    def _prefetch_frames(self, queue_size: int) -> Generator:
+        """
+        Kare çözmeyi ayrı bir iş parçacığında yapıp sınırlı kuyruğa koyar.
+
+        Sıra ve frame_step davranışı _decode_frames ile aynıdır; yalnızca çözme
+        işi tespit/takip ile çakışır. Okuyucudaki hata tüketiciye aktarılır;
+        tüketici erken bırakırsa (break/kapatma) iş parçacığı durdurulup beklenir.
+        """
+        buf: "queue.Queue" = queue.Queue(maxsize=max(1, int(queue_size)))
+        stop = threading.Event()
+        done = object()
+
+        def _put(item) -> bool:
+            while not stop.is_set():
+                try:
+                    buf.put(item, timeout=0.1)
+                    return True
+                except queue.Full:
+                    continue
+            return False
+
+        def _worker() -> None:
+            try:
+                for frame in self._decode_frames():
+                    if not _put(frame):
+                        return
+                _put(done)
+            except BaseException as exc:  # noqa: BLE001 - tüketiciye aktarılır
+                _put(exc)
+
+        thread = threading.Thread(target=_worker, name="video-prefetch", daemon=True)
+        self._prefetch_stop = stop
+        self._prefetch_thread = thread
+        thread.start()
+        try:
+            while True:
+                item = buf.get()
+                if item is done:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
+        finally:
+            stop.set()
+            thread.join(timeout=10.0)
 
     # ----------------------------------------------------------------
     @staticmethod
@@ -450,6 +507,12 @@ class VideoProcessor:
     # ----------------------------------------------------------------
     def release(self):
         """Video okuma/yazma nesnelerini serbest bırakır (dosya kilitlerini kapatır)."""
+        stop_evt = getattr(self, "_prefetch_stop", None)
+        if stop_evt is not None:
+            stop_evt.set()
+            worker = getattr(self, "_prefetch_thread", None)
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=10.0)
         if getattr(self, "cap", None) is not None:
             self.cap.release()
         if getattr(self, "writer", None) is not None:
