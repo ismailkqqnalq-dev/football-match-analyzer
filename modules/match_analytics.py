@@ -45,6 +45,7 @@ from modules.pitch_orientation import (
     detect_ball_direction_breaks,
     compute_pixel_scale_px_per_m,
     has_discontinuity_between,
+    is_flight_unobserved,
     filter_ball_outliers,
     sandwich_spell_keep_indices,
     resolve_goalkeeper_teams,
@@ -544,6 +545,9 @@ class MatchAnalyzer:
             ),
         )
         self._last_kinematic_info = kin
+        # detect_passes: topun uçuşta gerçekten görülüp görülmediğini denetlemek için
+        kin["processed_frames"] = np.unique(self.df["frame_idx"].to_numpy(dtype=np.float64)[f_notna])
+        kin["observed_ball_frames"] = ball_fids[ball_is_pred == 0]
 
         resolved_team_codes_all, resolved_team_list, _ = self._get_resolved_teams_and_halves(
             use_calibrated=self.is_calibrated
@@ -974,6 +978,16 @@ class MatchAnalyzer:
                 continue
             if has_discontinuity_between(s1["end_frame"], s2["start_frame"], disc_starts, disc_ends):
                 _reject("ball_discontinuity")
+                continue
+            if (
+                kin is not None
+                and bool(getattr(config, "PASS_REQUIRE_OBSERVED_FLIGHT", False))
+                and is_flight_unobserved(
+                    s1["end_frame"], s2["start_frame"],
+                    kin["processed_frames"], kin["observed_ball_frames"], int(kin["min_control_frames"]),
+                )
+            ):
+                _reject("unobserved_flight")
                 continue
             if s1["team"] not in ("Team A", "Team B") or s2["team"] not in ("Team A", "Team B"):
                 continue

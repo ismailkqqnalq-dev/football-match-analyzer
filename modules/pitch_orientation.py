@@ -293,6 +293,24 @@ def has_discontinuity_between(
     return False
 
 
+def is_flight_unobserved(
+    start_frame: int,
+    end_frame: int,
+    processed_frames: np.ndarray,
+    observed_ball_frames: np.ndarray,
+    min_frames: int,
+) -> bool:
+    """
+    İki kontrol arasında en az `min_frames` işlenmiş kare varken topun hiçbirinde gerçekten
+    tespit edilmediğini (yalnız ara değer / boşluk) söyler. Diziler artan sıralı olmalıdır.
+    Kare atlamada (frame step) kısa pas elenmesin diye video karesi değil işlenmiş kare sayılır.
+    """
+    def count_between(frames: np.ndarray) -> int:
+        return int(np.searchsorted(frames, end_frame, "left") - np.searchsorted(frames, start_frame, "right"))
+
+    return count_between(processed_frames) >= min_frames and count_between(observed_ball_frames) <= 0
+
+
 def reject_ball_outlier_segments(
     ball_fids: np.ndarray,
     ball_xs: np.ndarray,

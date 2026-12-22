@@ -102,6 +102,11 @@ sonuçlarını birlikte ölçer; `--baseline` ile önceki çalıştırmayla yan 
 python utils/benchmark_validation.py --run-dir $env:TEMP\run_yeni --baseline $env:TEMP\run_eski\benchmark.json
 ```
 
+### Uçuşu görülmeyen pası yazma — varsayılan KAPALI
+`PASS_REQUIRE_OBSERVED_FLIGHT = True` iken iki oyuncu arasında top hiçbir karede gerçekten
+görülmemişse geçiş pas / top kaybı sayılmaz (top krampona "ışınlanınca" çıkan sahte pasları eler).
+Topu seyrek gören videoda gerçek pası da eleyebilir; ikinci etiketli maçta ölçülmeden açılmadı.
+
 ### Tek dokunuş (yön kırılması) pas kuralı — varsayılan AÇIK
 Top bir oyuncunun yakınında yön değiştiriyorsa (en çok 2 m, en az 25°, iki yanda da en az
 2,5 m/sn) 5 karelik sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır; A→B→C

@@ -736,6 +736,10 @@ PASS_MAX_GAP_SEC = 4.0
 PASS_MAX_SPEED_MPS = 42.0
 PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
+# Uçuşu hiç görülmeyen "pas"ı yazma: iki oyuncu arasında işlenmiş kare varken tek bir gerçek top
+# tespiti bile yoksa top büyük olasılıkla krampona/yedek topa ışınlanmıştır. Varsayılan kapalı:
+# 2026-12-22 ölçümünde ayar yarısı F1 0,70 -> 0,78; sınama yarısı 0,76 -> 0,80 (%95 fark aralığı 0'a değiyor).
+PASS_REQUIRE_OBSERVED_FLIGHT = False
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
 # VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas
