@@ -17,6 +17,8 @@ from modules.advanced_stats import compute_advanced_passing_stats
 
 _TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_FORMATION_FILENAME = "formation_phases.json"
+_ZONE_FILENAME = "zone_summary.json"
 
 
 def _strip_urls(obj: Any) -> Any:
@@ -112,6 +114,29 @@ def _extract_model_manifest(run_dir: str) -> Optional[Dict[str, Any]]:
                 "sha256_short": sha[:12] if isinstance(sha, str) and sha else None,
             }
     return out or None
+
+
+def _read_tactic_json(run_dir: str, filename: str) -> Optional[Dict[str, Any]]:
+    """Taktik JSON'unu okur; dosya yok/bozuk/sözleşme dışıysa None döner (rapor bozulmaz)."""
+    path = os.path.join(run_dir, filename)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("status") not in ("ok", "insufficient"):
+        return None
+    return data
+
+
+def _extract_tactics(run_dir: str) -> Dict[str, Any]:
+    """Diziliş ve bölge özetlerini rapora taşır (yoksa ilgili anahtar None)."""
+    return {
+        "formation": _read_tactic_json(run_dir, _FORMATION_FILENAME),
+        "zones": _read_tactic_json(run_dir, _ZONE_FILENAME),
+    }
 
 
 def _compact_team_shape(team_shape: Dict[str, Any]) -> Dict[str, Any]:
@@ -368,6 +393,7 @@ def build_report_payload(run_dir: str, tv_dir: Optional[str] = None) -> Dict[str
         "xt_summary": _extract_xt_summary(run_dir),
         "manual_events": manual_events_payload,
         "tv_passes": _extract_tv_passes(run_dir, tv_dir),
+        "tactics": _extract_tactics(run_dir),
     }
     return _strip_urls(payload)
 

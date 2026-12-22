@@ -46,6 +46,15 @@ def parse_args(argv=None):
 
 def main(argv=None) -> str:
     args = parse_args(argv)
+    for mod_name, func_name, title in (
+        ("modules.formation_phases", "write_formation_phases", "Diziliş"),
+        ("modules.zone_stats", "write_zone_summary", "Bölge"),
+    ):
+        try:
+            module = __import__(mod_name, fromlist=[func_name])
+            getattr(module, func_name)(args.run_dir)
+        except Exception as exc:
+            print(f"[Rapor] UYARI: {title} özeti üretilemedi, rapor onsuz hazırlanacak: {exc}")
     out_path = build_match_report(run_dir=args.run_dir, output_path=args.output, tv_dir=args.tv_dir)
     size_kb = os.path.getsize(out_path) / 1024.0
     print(f"[Rapor] Etkileşimli maç raporu oluşturuldu: {out_path} ({size_kb:.1f} KB)")

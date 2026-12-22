@@ -434,6 +434,39 @@
     font-size: 0.75rem;
     color: var(--muted);
   }
+  /* TAKTİK EKRANLARI: Diziliş + Bölgeler */
+  .tac-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+  @media (max-width: 900px) { .tac-grid { grid-template-columns: 1fr; } }
+  .tac-team { min-width: 0; }
+  .tac-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
+  .tac-name { font-weight: 700; font-size: 0.95rem; overflow-wrap: anywhere; }
+  .tac-name.ta { color: var(--team-a); }
+  .tac-name.tb { color: var(--team-b); }
+  .tac-big { overflow-wrap: anywhere; max-width: 100%; font-size: 2.1rem; font-weight: 800; letter-spacing: 0.04em; line-height: 1.1; }
+  .tac-big.low { color: var(--muted); font-style: italic; }
+  .tac-sub { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+  .tac-pitch { display: block; width: 100%; height: auto; aspect-ratio: 109 / 72; background: #0f3a20; border: 1px solid var(--border); border-radius: 10px; }
+  .tac-tl { margin-top: 8px; }
+  .tac-tl-row { position: relative; height: 26px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .tac-seg { position: absolute; top: 0; bottom: 0; font-size: 0.7rem; color: #0b1220; font-weight: 700; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; border-right: 1px solid rgba(0,0,0,0.35); }
+  .tac-seg.out { background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.28) 0 3px, transparent 3px 6px); }
+  .tac-seg.weak { opacity: 0.45; }
+  .tac-alt { font-size: 0.8rem; margin-top: 6px; overflow-wrap: anywhere; }
+  .zone-pitch { display: block; width: 100%; height: auto; aspect-ratio: 109 / 72; background: #0f3a20; border: 1px solid var(--border); border-radius: 10px; }
+  .zone-text { font-size: 3.6px; font-weight: 700; fill: #fff; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: rgba(0,0,0,0.75); stroke-width: 0.7px; }
+  .insight-list { list-style: none; margin: 0; padding: 0; }
+  .insight-list li { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 0.88rem; overflow-wrap: anywhere; }
+  .insight-list li:last-child { border-bottom: 0; }
+  .insight-times { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .tac-empty { color: var(--muted); font-size: 0.9rem; padding: 14px 4px; overflow-wrap: anywhere; }
+  #print-tactics { display: none; }
+  #print-tactics table { border-collapse: collapse; margin: 4px 0 10px; font-size: 0.85rem; }
+  #print-tactics th, #print-tactics td { border: 1px solid #d1d5db; padding: 3px 8px; text-align: center; }
+  #print-tactics h3 { margin: 12px 0 4px; font-size: 1rem; }
+  #print-tactics p { margin: 2px 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+  @media print {
+    #print-tactics.has-data { display: block !important; page-break-before: always; color: #111827; }
+  }
   @media print {
     body { background: #ffffff !important; color: #111827 !important; }
     .tabs, .topbar-actions, #video-player-card, .tab-panel { display: none !important; }
@@ -474,6 +507,8 @@
     <button class="tab-btn active" data-tab="passes">Pas Haritası</button>
     <button class="tab-btn" data-tab="pressing">Pres Haritası</button>
     <button class="tab-btn" data-tab="summary">Maç Özeti</button>
+    <button class="tab-btn" data-tab="formation">Diziliş</button>
+    <button class="tab-btn" data-tab="zones">Bölgeler</button>
     <button class="tab-btn" data-tab="clips">Toplantı Klipleri (<span id="playlist-count">0</span>)</button>
     <button class="tab-btn" data-tab="manual">Olay Ekle</button>
   </nav>
@@ -487,6 +522,56 @@
       </div>
     </div>
     <video id="clip-video" controls style="width:100%; max-height:380px; border-radius:8px; background:#000;"></video>
+  </section>
+
+  <!-- TAB: DİZİLİŞ -->
+  <section id="tab-formation" class="tab-panel">
+    <div class="card">
+      <div class="toolbar">
+        <div class="ctl-group" id="form-phase-btns">
+          <label class="grp-title">Oyun anı:</label>
+          <button class="pill-btn active" type="button" data-val="overall">Genel</button>
+          <button class="pill-btn" type="button" data-val="in_possession">Topa sahipken</button>
+          <button class="pill-btn" type="button" data-val="out_of_possession">Top rakipteyken</button>
+        </div>
+      </div>
+      <div id="form-empty" class="tac-empty" style="display:none;"></div>
+      <div id="form-body" class="tac-grid"></div>
+      <div id="form-notes" class="note-box" style="display:none;"></div>
+    </div>
+  </section>
+
+  <!-- TAB: BÖLGELER -->
+  <section id="tab-zones" class="tab-panel">
+    <div class="card">
+      <div class="toolbar">
+        <div class="ctl-group" id="zone-team-btns">
+          <label class="grp-title">Takım:</label>
+          <button class="pill-btn active" type="button" data-val="Team A">Takım A</button>
+          <button class="pill-btn" type="button" data-val="Team B">Takım B</button>
+        </div>
+        <div class="ctl-group" id="zone-metric-btns">
+          <label class="grp-title">Ölçüt:</label>
+          <button class="pill-btn active" type="button" data-val="possession_pct">Topla oynama</button>
+          <button class="pill-btn" type="button" data-val="presence_pct">Oyuncu varlığı</button>
+          <button class="pill-btn" type="button" data-val="passes">Pas</button>
+          <button class="pill-btn" type="button" data-val="turnovers">Top kaybı</button>
+          <button class="pill-btn" type="button" data-val="regains">Top kazanma</button>
+        </div>
+      </div>
+      <div id="zone-empty" class="tac-empty" style="display:none;"></div>
+      <div id="zone-body" class="grid-2col">
+        <div>
+          <svg id="zone-svg" class="zone-pitch" viewBox="-2 -2 109 72" role="img" aria-label="Bölge ısı haritası"><g id="zone-pitch-bg"></g><g id="zone-cells"></g></svg>
+          <div id="zone-caption" class="tac-sub" style="margin-top:6px;"></div>
+        </div>
+        <div>
+          <h3 style="margin:0 0 6px 0;">Öne çıkanlar</h3>
+          <ul id="zone-insights" class="insight-list"></ul>
+        </div>
+      </div>
+      <div id="zone-notes" class="note-box" style="display:none;"></div>
+    </div>
   </section>
 
   <!-- TAB 1: PAS HARİTASI -->
@@ -833,6 +918,7 @@
   </section>
 </div>
 
+<div id="print-tactics"></div>
 <script id="match-report-data" type="application/json">__MATCH_REPORT_DATA_JSON__</script>
 <script>
 (function () {
@@ -1884,6 +1970,418 @@
   });
 
   renderPlaylist();
+
+  // =========================================================================
+  // TAKTİK EKRANLARI: DİZİLİŞ + BÖLGELER (veri sözleşmesi: taktik_json.md)
+  // =========================================================================
+  const TAC = DATA.tactics || {};
+  const TEAM_KEYS = ["Team A", "Team B"];
+  const PHASE_LABEL = { overall: "Genel", in_possession: "Topa sahipken", out_of_possession: "Top rakipteyken" };
+  const REDUCED_MOTION = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  function tNum(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
+  function tClamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function tTeamName(k) { return TEAM_NAMES[k] || k; }
+  function tTeamCls(k) { return k === "Team B" ? "tb" : "ta"; }
+  function tTeamColor(k) { return k === "Team B" ? "var(--team-b)" : "var(--team-a)"; }
+  function tPct(v) { return "%" + String(Math.round(v * 10) / 10).replace(".", ","); }
+  function tEl(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function tMinutes(sec) {
+    const s = tNum(sec);
+    if (s === null) return "-";
+    return s >= 60 ? Math.round(s / 60) + " dk" : Math.round(s) + " sn";
+  }
+  function tShowEmpty(id, bodyId, msg) {
+    const e = document.getElementById(id);
+    const b = document.getElementById(bodyId);
+    if (b) b.style.display = "none";
+    e.style.display = "block";
+    e.textContent = msg;
+  }
+  function tNotes(id, notes) {
+    const el = document.getElementById(id);
+    const list = (Array.isArray(notes) ? notes : []).filter(function (n) { return typeof n === "string" && n; });
+    if (!list.length) { el.style.display = "none"; return; }
+    el.style.display = "block";
+    el.textContent = list.join(" ");
+  }
+
+  // ---------------- Diziliş ----------------
+  const FORM = TAC.formation || null;
+  let formPhase = "overall";
+  const formViews = {};   // takım -> { svg, cur: [{x,y}], gk, ... }
+  let formAnim = null;
+
+  function formBlock(team, phase) {
+    const t = FORM && FORM.teams && FORM.teams[team];
+    return (t && t[phase]) || null;
+  }
+  function formTargets(blk) {
+    // slot listesi: 10 saha oyuncusu + (varsa) kaleci; çizgiler için "line" tutulur
+    const pts = [];
+    if (blk && blk.status === "ok") {
+      (Array.isArray(blk.slots) ? blk.slots : []).forEach(function (s) {
+        const x = tNum(s && s.x), y = tNum(s && s.y);
+        if (x === null || y === null) return;
+        pts.push({ x: tClamp(x, 0, PITCH_L), y: tClamp(y, 0, PITCH_W), line: tNum(s.line) || 0,
+                   spread: tClamp(tNum(s.spread_m) || 0, 0, 8), gk: false });
+      });
+      const g = blk.goalkeeper;
+      if (g && tNum(g.x) !== null && tNum(g.y) !== null) {
+        pts.push({ x: tClamp(g.x, 0, PITCH_L), y: tClamp(g.y, 0, PITCH_W), line: 0, spread: 0, gk: true });
+      }
+    }
+    return pts;
+  }
+
+  function formDraw(team, pts) {
+    const v = formViews[team];
+    const g = v.layer;
+    while (g.firstChild) g.removeChild(g.firstChild);
+    const col = team === "Team B" ? "#fb7185" : "#38bdf8";
+    const lines = {};
+    pts.forEach(function (p) { if (!p.gk && p.line) { (lines[p.line] = lines[p.line] || []).push(p); } });
+    Object.keys(lines).forEach(function (k) {
+      const arr = lines[k].slice().sort(function (a, b) { return a.y - b.y; });
+      if (arr.length < 2) return;
+      g.appendChild(svgEl("polyline", { points: arr.map(function (p) { return p.x.toFixed(2) + "," + p.y.toFixed(2); }).join(" "),
+        fill: "none", stroke: col, "stroke-width": 0.6, "stroke-opacity": 0.7 }));
+    });
+    pts.forEach(function (p) {
+      if (p.spread > 0) g.appendChild(svgEl("circle", { cx: p.x, cy: p.y, r: p.spread, fill: col, "fill-opacity": 0.13 }));
+    });
+    pts.forEach(function (p) {
+      g.appendChild(svgEl("circle", { cx: p.x, cy: p.y, r: p.gk ? 2.4 : 2.2, fill: p.gk ? "#fde047" : col, stroke: "#0b1220", "stroke-width": 0.5 }));
+    });
+  }
+
+  function formGo(team, target) {
+    const v = formViews[team];
+    const from = v.cur;
+    if (REDUCED_MOTION || !from.length || from.length !== target.length) {
+      v.cur = target; formDraw(team, target); return;
+    }
+    const t0 = performance.now(), dur = 450;
+    const token = {};
+    v.token = token;
+    function step(now) {
+      if (v.token !== token) return;
+      let k = Math.min(1, (now - t0) / dur);
+      k = k * k * (3 - 2 * k);
+      const mid = target.map(function (p, i) {
+        return Object.assign({}, p, { x: from[i].x + (p.x - from[i].x) * k, y: from[i].y + (p.y - from[i].y) * k });
+      });
+      formDraw(team, mid);
+      if (k < 1) requestAnimationFrame(step); else v.cur = target;
+    }
+    requestAnimationFrame(step);
+  }
+
+  function formTimeline(team, host) {
+    host.textContent = "";
+    const tl = (FORM && Array.isArray(FORM.timeline)) ? FORM.timeline : [];
+    let segs = tl.filter(function (s) { return s && s.team === team && tNum(s.start_sec) !== null && tNum(s.end_sec) !== null && s.end_sec > s.start_sec; });
+    const hasOverall = segs.some(function (s) { return s.phase === "overall"; });
+    if (formPhase === "overall") { if (hasOverall) segs = segs.filter(function (s) { return s.phase === "overall"; }); }
+    else segs = segs.filter(function (s) { return s.phase === formPhase; });
+    if (!segs.length) return;
+    const total = Math.max(1, (meta.duration_sec || 0), segs.reduce(function (m, s) { return Math.max(m, s.end_sec); }, 0));
+    host.appendChild(tEl("div", "tac-sub", "Zaman çizelgesi (dolu: topa sahipken, çizgili: top rakipteyken; soluk: düşük güven)"));
+    const row = tEl("div", "tac-tl-row");
+    segs.forEach(function (s) {
+      const left = tClamp(s.start_sec / total * 100, 0, 100);
+      const w = tClamp((s.end_sec - s.start_sec) / total * 100, 0.3, 100 - left);
+      const d = tEl("div", "tac-seg" + (s.phase === "out_of_possession" ? " out" : "") + ((tNum(s.confidence) || 0) < 0.5 ? " weak" : ""));
+      d.style.left = left + "%"; d.style.width = w + "%";
+      d.style.background = tTeamColor(team);
+      d.textContent = w > 6 ? String(s.formation || "?") : "";
+      d.title = fmtTime(s.start_sec) + "–" + fmtTime(s.end_sec) + " · " + (s.formation || "?") +
+        (tNum(s.confidence) !== null ? " · güven %" + Math.round(s.confidence * 100) : "");
+      row.appendChild(d);
+    });
+    host.appendChild(row);
+    const ax = tEl("div", "tac-sub", "0 dk — " + fmtTime(total));
+    host.appendChild(ax);
+  }
+
+  function formInfo(team) {
+    const v = formViews[team];
+    const blk = formBlock(team, formPhase);
+    v.big.className = "tac-big"; v.sub.textContent = ""; v.warn.style.display = "none"; v.alt.textContent = "";
+    if (!blk || blk.status !== "ok" || !blk.formation) {
+      v.big.textContent = "—"; v.big.classList.add("low");
+      v.sub.textContent = (blk && blk.reason) ? blk.reason : "Bu oyun anı için yeterli veri yok.";
+      return [];
+    }
+    const conf = tNum(blk.confidence);
+    const low = conf !== null && conf < 0.5;
+    v.big.textContent = low ? "Net değil" : blk.formation;  // düşük güvende kesin diziliş iddiası yok
+    if (low) v.big.classList.add("low");
+    v.sub.textContent = (conf !== null ? "Güven: %" + Math.round(conf * 100) : "") +
+      (tNum(blk.seconds) !== null ? " · Süre: " + tMinutes(blk.seconds) : "");
+    if (low) {
+      v.warn.style.display = "block";
+      v.warn.textContent = "Tek bir diziliş adı verecek kadar net değil. Noktalar oyuncuların ortalama yerleridir.";
+    }
+    const alts = (Array.isArray(blk.alternatives) ? blk.alternatives : []).filter(function (a) { return a && a.formation; });
+    if (alts.length && (low || conf === null)) {
+      v.alt.textContent = (low ? "En yakın: " + blk.formation + " · " : "") + "Diğer ihtimaller: " + alts.slice(0, 4).map(function (a) {
+        return a.formation + (tNum(a.share) !== null ? " (%" + Math.round(a.share * 100) + ")" : "");
+      }).join(", ");
+    }
+    return formTargets(blk);
+  }
+
+  function formRefresh(animate) {
+    TEAM_KEYS.forEach(function (team) {
+      const pts = formInfo(team);
+      if (animate) formGo(team, pts); else { formViews[team].cur = pts; formDraw(team, pts); }
+      formTimeline(team, formViews[team].tl);
+    });
+  }
+
+  function formInit() {
+    const ok = FORM && FORM.status === "ok" && FORM.teams;
+    if (!ok) {
+      const why = FORM && FORM.reason ? " " + FORM.reason : "";
+      tShowEmpty("form-empty", "form-body", FORM && FORM.status === "insufficient"
+        ? "Diziliş çıkarılamadı: veri yetersiz." + why
+        : "Bu koşu için diziliş verisi yok (eski bir koşu olabilir). Raporu yeniden üretmek için analizi yeni sürümle çalıştırın.");
+      document.getElementById("form-phase-btns").style.display = "none";
+      return;
+    }
+    const body = document.getElementById("form-body");
+    TEAM_KEYS.forEach(function (team) {
+      const box = tEl("div", "tac-team");
+      const head = tEl("div", "tac-head");
+      head.appendChild(tEl("span", "tac-name " + tTeamCls(team), tTeamName(team)));
+      const big = tEl("span", "tac-big", "");
+      head.appendChild(big);
+      const sub = tEl("span", "tac-sub", "");
+      head.appendChild(sub);
+      box.appendChild(head);
+      const warn = tEl("div", "warn-box", ""); warn.style.display = "none";
+      box.appendChild(warn);
+      const svg = svgEl("svg", { "class": "tac-pitch", viewBox: "-2 -2 109 72", role: "img", "aria-label": tTeamName(team) + " dizilişi" });
+      const bg = svgEl("g"); const layer = svgEl("g");
+      svg.appendChild(bg); svg.appendChild(layer);
+      drawPitch(bg);
+      const t1 = svgEl("text", { x: 2, y: 5, fill: "rgba(255,255,255,0.7)", "font-size": 3.2 }); t1.textContent = "Sol kanat";
+      const t2 = svgEl("text", { x: 2, y: 66, fill: "rgba(255,255,255,0.7)", "font-size": 3.2 }); t2.textContent = "Sağ kanat";
+      const t3 = svgEl("text", { x: 103, y: 5, fill: "rgba(255,255,255,0.7)", "font-size": 3.2, "text-anchor": "end" }); t3.textContent = "Hücum yönü →";
+      [t1, t2, t3].forEach(function (t) { svg.appendChild(t); });
+      box.appendChild(svg);
+      const alt = tEl("div", "tac-alt", ""); box.appendChild(alt);
+      const tl = tEl("div", "tac-tl"); box.appendChild(tl);
+      body.appendChild(box);
+      formViews[team] = { big: big, sub: sub, warn: warn, alt: alt, tl: tl, layer: layer, cur: [], token: null };
+    });
+    tNotes("form-notes", FORM.notes);
+    document.querySelectorAll("#form-phase-btns .pill-btn").forEach(function (b) {
+      b.addEventListener("click", function () {
+        formPhase = b.getAttribute("data-val");
+        document.querySelectorAll("#form-phase-btns .pill-btn").forEach(function (o) { o.classList.toggle("active", o === b); });
+        formRefresh(true);
+      });
+    });
+    formRefresh(false);
+  }
+
+  // ---------------- Bölgeler ----------------
+  const ZONE = TAC.zones || null;
+  let zoneTeam = "Team A";
+  let zoneMetric = "possession_pct";
+  const ZONE_METRICS = {
+    possession_pct: { label: "Topla oynama (bölgede geçen süre payı)", pct: true },
+    presence_pct: { label: "Oyuncu varlığı (oyuncuların bölgede bulunma payı)", pct: true },
+    passes: { label: "Pas (isabetli / toplam)", pct: false },
+    turnovers: { label: "Top kaybı sayısı", pct: false },
+    regains: { label: "Top kazanma sayısı", pct: false },
+  };
+  const DEF_LANES = [["left_wing", 0, 13.84], ["left_half", 13.84, 24.84], ["center", 24.84, 43.16], ["right_half", 43.16, 54.16], ["right_wing", 54.16, 68]];
+  const DEF_THIRDS = [["def", 0, 35], ["mid", 35, 70], ["att", 70, 105]];
+
+  function zoneGeom() {
+    const lanes = (ZONE && Array.isArray(ZONE.lanes) && ZONE.lanes.length === 5) ? ZONE.lanes.map(function (l) { return [l.id, tNum(l.y0), tNum(l.y1)]; }) : DEF_LANES;
+    const thirds = (ZONE && Array.isArray(ZONE.thirds) && ZONE.thirds.length === 3) ? ZONE.thirds.map(function (t) { return [t.id, tNum(t.x0), tNum(t.x1)]; }) : DEF_THIRDS;
+    const bad = lanes.concat(thirds).some(function (r) { return r[1] === null || r[2] === null; });
+    return bad ? { lanes: DEF_LANES, thirds: DEF_THIRDS } : { lanes: lanes, thirds: thirds };
+  }
+  function zoneTeamData(team) {
+    const t = ZONE && ZONE.teams && ZONE.teams[team];
+    return (t && t.status === "ok" && Array.isArray(t.zones)) ? t : null;
+  }
+  function zoneCell(t, lane, third) {
+    for (let i = 0; i < t.zones.length; i++) {
+      const z = t.zones[i];
+      if (z && z.lane === lane && z.third === third) return z;
+    }
+    return null;
+  }
+  function zoneValue(z, metric) {
+    if (!z) return null;
+    return tNum(z[metric]);
+  }
+  function zoneLabelText(z, metric) {
+    if (!z) return "–";
+    const v = tNum(z[metric]);
+    if (metric === "passes") {
+      if (v === null) return "–";
+      const c = tNum(z.passes_completed);
+      return (c === null ? "" : c + "/") + v;
+    }
+    if (v === null) return "–";
+    return ZONE_METRICS[metric].pct ? tPct(v) : String(Math.round(v));
+  }
+
+  function zoneRender() {
+    const cells = document.getElementById("zone-cells");
+    while (cells.firstChild) cells.removeChild(cells.firstChild);
+    const ul = document.getElementById("zone-insights");
+    ul.textContent = "";
+    const t = zoneTeamData(zoneTeam);
+    const cap = document.getElementById("zone-caption");
+    if (!t) {
+      const tt = ZONE && ZONE.teams && ZONE.teams[zoneTeam];
+      cap.textContent = "";
+      const li = tEl("li", "tac-sub", (tt && tt.reason) ? tt.reason : "Bu takım için bölge verisi yok.");
+      ul.appendChild(li);
+      return;
+    }
+    const geo = zoneGeom();
+    const m = zoneMetric;
+    let max = 0;
+    geo.lanes.forEach(function (l) { geo.thirds.forEach(function (th) {
+      const v = zoneValue(zoneCell(t, l[0], th[0]), m);
+      if (v !== null && v > max) max = v;
+    }); });
+    const col = zoneTeam === "Team B" ? "251,113,133" : "56,189,248";
+    geo.thirds.forEach(function (th) { geo.lanes.forEach(function (l) {
+      const z = zoneCell(t, l[0], th[0]);
+      const v = zoneValue(z, m);
+      const a = (v !== null && max > 0) ? 0.1 + 0.8 * (v / max) : 0.05;
+      cells.appendChild(svgEl("rect", { x: th[1], y: l[1], width: th[2] - th[1], height: l[2] - l[1],
+        fill: "rgba(" + col + "," + a.toFixed(3) + ")", stroke: "rgba(255,255,255,0.35)", "stroke-width": 0.25 }));
+      const tx = svgEl("text", { x: (th[1] + th[2]) / 2, y: (l[1] + l[2]) / 2, "class": "zone-text" });
+      tx.textContent = zoneLabelText(z, m);
+      cells.appendChild(tx);
+    }); });
+    cap.textContent = tTeamName(zoneTeam) + " — " + ZONE_METRICS[m].label + ". Parlak renk = daha çok. Takım hep sağa doğru hücum eder; üst kenar sol kanat.";
+
+    const ins = Array.isArray(t.insights) ? t.insights.filter(function (i) { return i && typeof i.text === "string" && i.text; }) : [];
+    if (!ins.length) ul.appendChild(tEl("li", "tac-sub", "Bu takım için öne çıkan bulgu yok."));
+    ins.forEach(function (i) {
+      const li = tEl("li", "");
+      li.appendChild(tEl("div", "", i.text));
+      const times = (Array.isArray(i.times_sec) ? i.times_sec : []).filter(function (x) { return tNum(x) !== null; }).slice(0, 6);
+      if (tNum(i.evidence_count) !== null) li.appendChild(tEl("div", "tac-sub", i.evidence_count + " olay"));
+      if (times.length) {
+        const box = tEl("div", "insight-times");
+        times.forEach(function (s) {
+          const b = tEl("button", "pill-btn", "▶ " + fmtTime(s));
+          b.type = "button";
+          b.title = "Videoda bu ana git (önce üstten maç videosunu bağlayın)";
+          b.addEventListener("click", function () { playEventClip({ start_time_sec: s, end_time_sec: s }, i.text); });
+          box.appendChild(b);
+        });
+        li.appendChild(box);
+      }
+      ul.appendChild(li);
+    });
+  }
+
+  function zoneInit() {
+    const ok = ZONE && ZONE.status === "ok" && ZONE.teams;
+    if (!ok) {
+      const why = ZONE && ZONE.reason ? " " + ZONE.reason : "";
+      tShowEmpty("zone-empty", "zone-body", ZONE && ZONE.status === "insufficient"
+        ? "Bölge istatistiği çıkarılamadı: veri yetersiz." + why
+        : "Bu koşu için bölge verisi yok (eski bir koşu olabilir). Raporu yeniden üretmek için analizi yeni sürümle çalıştırın.");
+      document.querySelectorAll("#zone-team-btns, #zone-metric-btns").forEach(function (e) { e.style.display = "none"; });
+      return;
+    }
+    drawPitch(document.getElementById("zone-pitch-bg"));
+    document.querySelectorAll("#zone-team-btns .pill-btn").forEach(function (b) {
+      b.textContent = tTeamName(b.getAttribute("data-val"));
+      b.addEventListener("click", function () {
+        zoneTeam = b.getAttribute("data-val");
+        document.querySelectorAll("#zone-team-btns .pill-btn").forEach(function (o) { o.classList.toggle("active", o === b); });
+        zoneRender();
+      });
+    });
+    document.querySelectorAll("#zone-metric-btns .pill-btn").forEach(function (b) {
+      b.addEventListener("click", function () {
+        zoneMetric = b.getAttribute("data-val");
+        document.querySelectorAll("#zone-metric-btns .pill-btn").forEach(function (o) { o.classList.toggle("active", o === b); });
+        zoneRender();
+      });
+    });
+    tNotes("zone-notes", ZONE.notes);
+    zoneRender();
+  }
+
+  // ---------------- Yazdırma: iki ekranın sade hâli ----------------
+  function tacPrint() {
+    const host = document.getElementById("print-tactics");
+    let any = false;
+    if (FORM && FORM.status === "ok" && FORM.teams) {
+      any = true;
+      host.appendChild(tEl("h3", "", "Diziliş"));
+      const tb = tEl("table"); const hr = tEl("tr");
+      ["Takım", "Genel", "Topa sahipken", "Top rakipteyken"].forEach(function (h) { hr.appendChild(tEl("th", "", h)); });
+      tb.appendChild(hr);
+      TEAM_KEYS.forEach(function (team) {
+        const tr = tEl("tr"); tr.appendChild(tEl("td", "", tTeamName(team)));
+        ["overall", "in_possession", "out_of_possession"].forEach(function (ph) {
+          const b = formBlock(team, ph);
+          let txt = "veri yok";
+          if (b && b.status === "ok" && b.formation) {
+            const c = tNum(b.confidence);
+            txt = c !== null && c < 0.5 ? "Net değil (en yakın " + b.formation + ")"
+              : b.formation + (c !== null ? " (güven %" + Math.round(c * 100) + ")" : "");
+          }
+          tr.appendChild(tEl("td", "", txt));
+        });
+        tb.appendChild(tr);
+      });
+      host.appendChild(tb);
+    }
+    if (ZONE && ZONE.status === "ok" && ZONE.teams) {
+      const geo = zoneGeom();
+      TEAM_KEYS.forEach(function (team) {
+        const t = zoneTeamData(team);
+        if (!t) return;
+        any = true;
+        host.appendChild(tEl("h3", "", "Bölgeler — " + tTeamName(team) + " (topla oynama, hücum → sağa; üst: sol kanat)"));
+        const tb = tEl("table");
+        const hr = tEl("tr"); hr.appendChild(tEl("th", "", ""));
+        ["Savunma", "Orta", "Hücum"].forEach(function (h) { hr.appendChild(tEl("th", "", h)); });
+        tb.appendChild(hr);
+        const laneNames = ["Sol kanat", "Sol yarım alan", "Merkez", "Sağ yarım alan", "Sağ kanat"];
+        geo.lanes.forEach(function (l, li) {
+          const tr = tEl("tr");
+          tr.appendChild(tEl("th", "", laneNames[li] || l[0]));
+          geo.thirds.forEach(function (th) { tr.appendChild(tEl("td", "", zoneLabelText(zoneCell(t, l[0], th[0]), "possession_pct"))); });
+          tb.appendChild(tr);
+        });
+        host.appendChild(tb);
+        (Array.isArray(t.insights) ? t.insights : []).slice(0, 4).forEach(function (i) {
+          if (i && typeof i.text === "string") host.appendChild(tEl("p", "", "• " + i.text));
+        });
+      });
+    }
+    if (any) host.classList.add("has-data");
+  }
+
+  formInit();
+  zoneInit();
+  tacPrint();
+
 })();
 </script>
 </body>

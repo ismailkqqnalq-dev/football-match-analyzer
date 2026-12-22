@@ -285,6 +285,9 @@ venv-tv\Scripts\python utils\tv_pass_analysis.py mac.mp4 --weights top_modeli.pt
 ```
 Top modeli ağırlığı repoda yoktur. Model yalnızca telifsiz veriyle eğitilir: çekenin kendi CC BY çekimi.
 
+## Rapordaki taktik ekranları (Diziliş ve Bölgeler)
+`match_report.html` içinde iki sekme vardır: **Diziliş** (iki takımın sahadaki yerleşimi; genel / topa sahipken / top rakipteyken) ve **Bölgeler** (5×3 saha ısı haritası ve öne çıkan bulgular). Veriyi `formation_phases.json` ve `zone_summary.json` sağlar; dosya yoksa ya da veri yetersizse sekme kısa bir açıklama gösterir. Bulguların saniyesine tıklayınca bağlı maç videosu oynar; PDF/Yazdır çıktısına iki ekranın sade tabloları eklenir.
+
 ## Terminalsiz kullanım
 Antrenör/analist için komut satırı gerekmez: repo kökündeki **`SahaLens.bat`** dosyasına çift tıklayın (Python ve `pip install -r requirements.txt` bir kez kurulu olmalı).
 1. Tarayıcıda yerel sayfa açılır; videoyu sürükleyip bırakın, hızı seçin ("Normal" / "Hızlı") ve **Analizi Başlat**'a basın.
