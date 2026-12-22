@@ -47,10 +47,18 @@ def inspect_model_file(model_path: Optional[str]) -> Dict[str, Any]:
     }
 
 
+def resolve_pitch_model_path(pitch_keypoint_source: str) -> Optional[str]:
+    """Saha anahtar nokta kaynağına göre gerçekte kullanılan model yolunu döndürür."""
+    if pitch_keypoint_source == "rfdetr_json":
+        return getattr(config, "RFDETR_PITCH_MODEL_PATH", "") or None
+    return getattr(config, "PITCH_KEYPOINT_MODEL_PATH", None)
+
+
 def build_model_manifest(
     detector_path: Optional[str] = None,
     pitch_model_path: Optional[str] = None,
     extra: Optional[Dict[str, Any]] = None,
+    pitch_used: bool = True,
 ) -> Dict[str, Any]:
     """Koşuda kullanılan dedektör ve saha kalibrasyon modellerinin manifest sözlüğünü üretir."""
     det_p = detector_path if detector_path is not None else getattr(config, "YOLO_MODEL_PATH", None)
@@ -63,7 +71,9 @@ def build_model_manifest(
         "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "models": {
             "detector": inspect_model_file(det_p),
-            "pitch_calibrator": inspect_model_file(pitch_p),
+            "pitch_calibrator": (
+                inspect_model_file(pitch_p) if pitch_used else {"used": False}
+            ),
         },
     }
     if extra:
@@ -76,6 +86,7 @@ def write_model_manifest(
     detector_path: Optional[str] = None,
     pitch_model_path: Optional[str] = None,
     extra: Optional[Dict[str, Any]] = None,
+    pitch_used: bool = True,
 ) -> str:
     """`model_manifest.json` dosyasını dışa aktarma klasörüne yazar ve yolunu döndürür."""
     os.makedirs(export_dir, exist_ok=True)
@@ -85,6 +96,7 @@ def write_model_manifest(
         detector_path=detector_path,
         pitch_model_path=pitch_model_path,
         extra=extra,
+        pitch_used=pitch_used,
     )
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
