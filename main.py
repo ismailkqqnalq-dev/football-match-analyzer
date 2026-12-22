@@ -438,12 +438,13 @@ def main():
                 )
 
             try:
-                from modules.model_manifest import write_model_manifest
+                from modules.model_manifest import resolve_pitch_model_path, write_model_manifest
 
                 manifest_path = write_model_manifest(
                     export_dir=export_dir,
                     detector_path=getattr(detector, "model_path", config.YOLO_MODEL_PATH),
-                    pitch_model_path=config.PITCH_KEYPOINT_MODEL_PATH,
+                    pitch_model_path=resolve_pitch_model_path(pitch_keypoint_source),
+                    pitch_used=hybrid_calibrator is not None,
                     extra={
                         "tracker": args.tracker,
                         "fps": round(float(effective_fps), 3),

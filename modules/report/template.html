@@ -1396,7 +1396,7 @@
     { label: "Pres Başarısı", a: pra ? pra.press_success_pct : null, b: prb ? prb.press_success_pct : null, suf: "%", dig: 1 },
     { label: "Karşı Pres", a: pra ? pra.counterpress_count : null, b: prb ? prb.counterpress_count : null, suf: "", dig: 0 },
     { label: "Karşı Pres Başarısı", a: pra ? pra.counterpress_success_pct : null, b: prb ? prb.counterpress_success_pct : null, suf: "%", dig: 1 },
-    { label: "PPDA (yaklaşık)", a: pra ? pra.ppda_proxy : null, b: prb ? prb.ppda_proxy : null, suf: "", dig: 2 },
+    { label: "PPDA (yaklaşık) (düşük = yoğun pres)", a: pra ? pra.ppda_proxy : null, b: prb ? prb.ppda_proxy : null, suf: "", dig: 2, lowerBetter: true },
     { label: "Savunma Hattı (Top Rakipteyken)", a: sha ? sha.out_of_possession_defensive_line_m : null, b: shb ? shb.out_of_possession_defensive_line_m : null, suf: " m", dig: 1 },
     { label: "Takım Kompaktlığı", a: sha ? sha.compactness_area_m2 : null, b: shb ? shb.compactness_area_m2 : null, suf: " m²", dig: 0 },
     { label: "Beklenen Tehdit (ΔxT Toplam)", a: xta ? xta.total_delta_xT : null, b: xtb ? xtb.total_delta_xT : null, suf: "", dig: 3 },
@@ -1404,8 +1404,10 @@
 
   const sumRowsEl = document.getElementById("summary-rows");
   metrics.forEach(function (m) {
-    const va = isValidVal(m.a) ? Math.max(0, Number(m.a)) : 0;
-    const vb = isValidVal(m.b) ? Math.max(0, Number(m.b)) : 0;
+    let va = isValidVal(m.a) ? Math.max(0, Number(m.a)) : 0;
+    let vb = isValidVal(m.b) ? Math.max(0, Number(m.b)) : 0;
+    // Düşük değerin iyi olduğu metriklerde (ör. PPDA) çubuk payı ters orantılı verilir; sıfır/geçersizde ham değere düşer.
+    if (m.lowerBetter && va > 0 && vb > 0) { va = 1 / va; vb = 1 / vb; }
     const bothValid = isValidVal(m.a) && isValidVal(m.b) && (va + vb > 0);
     const pctA = bothValid ? ((va / (va + vb)) * 100).toFixed(1) : (isValidVal(m.a) && va > 0 ? "100" : "0");
     const pctB = bothValid ? ((vb / (va + vb)) * 100).toFixed(1) : (isValidVal(m.b) && vb > 0 ? "100" : "0");
@@ -1743,6 +1745,7 @@
   const videoStatusEl = document.getElementById("video-clip-status");
   let activeClipStart = 0;
   let activeClipEnd = null;
+  let activeClipStop = null;
   let videoLoaded = false;
   const playlistEvents = [];
 
@@ -1783,9 +1786,9 @@
   });
 
   document.getElementById("btn-replay-clip").addEventListener("click", function () {
-    if (!videoLoaded) return;
+    if (!videoLoaded || activeClipStop === null) return;
     videoEl.currentTime = activeClipStart;
-    activeClipEnd = activeClipStart + 10.0;
+    activeClipEnd = activeClipStop;
     videoEl.play().catch(function () {});
   });
 
@@ -1807,6 +1810,7 @@
     const tEnd = (ev.end_time_sec !== null && ev.end_time_sec !== undefined) ? Number(ev.end_time_sec) : t;
     activeClipStart = Math.max(0, t - 5.0);
     activeClipEnd = tEnd + 5.0;
+    activeClipStop = activeClipEnd;
     videoCardEl.style.display = "block";
     if (!videoLoaded) {
       videoStatusEl.textContent = "Önce üstteki 'Maç Videosu Bağla' düğmesinden maçın MP4 dosyasını seçin (" + fmtTime(activeClipStart) + " – " + fmtTime(activeClipEnd) + ").";
