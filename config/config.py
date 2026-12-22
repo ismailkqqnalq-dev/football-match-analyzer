@@ -34,6 +34,14 @@ EXPORT_POSSESSION_FILENAME = "possession_timeline.csv"
 EXPORT_HEATMAP_DIR = os.path.join(EXPORT_DIR, "heatmaps")
 EXPORT_FLUSH_INTERVAL_FRAMES = 0                       # DataExporter varsayılanı (0 = bellekte tut; main.py CLI'da 2500 kullanır)
 
+# ------------------------------------------------------------------
+# İZ BİRLEŞTİRME (modules/track_stitcher.py) -- kopan oyuncu izlerini sonradan birleştirir
+# ------------------------------------------------------------------
+TRACK_STITCH_ENABLED = True         # CLI: --track-stitch / --no-track-stitch
+TRACK_STITCH_MAX_GAP_SEC = 2.0      # iki iz arasındaki en uzun boşluk (sn)
+TRACK_STITCH_MAX_SPEED_MPS = 8.0    # boşlukta oyuncunun alabileceği en yüksek hız (m/sn)
+TRACK_STITCH_MARGIN_M = 1.5         # saha konumu gürültüsü için ek pay (m)
+
 # Mesafe/hız hesabı (saha koordinatları üzerinden), sadece ARDIŞIK karelerde yapılır.
 # Aradan kare kaçarsa (ör. oyuncu geçici olarak kayboldu) o segment mesafeye
 # KATILMAZ -- aksi halde "ışınlanma" gibi görünen sahte, çok büyük mesafeler hesaplanır.
