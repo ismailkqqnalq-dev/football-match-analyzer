@@ -531,7 +531,7 @@
         <div class="ctl-group" id="form-phase-btns">
           <label class="grp-title">Oyun anı:</label>
           <button class="pill-btn active" type="button" data-val="overall">Genel</button>
-          <button class="pill-btn" type="button" data-val="in_possession">Top bizdeyken</button>
+          <button class="pill-btn" type="button" data-val="in_possession">Topa sahipken</button>
           <button class="pill-btn" type="button" data-val="out_of_possession">Top rakipteyken</button>
         </div>
       </div>
@@ -1976,7 +1976,7 @@
   // =========================================================================
   const TAC = DATA.tactics || {};
   const TEAM_KEYS = ["Team A", "Team B"];
-  const PHASE_LABEL = { overall: "Genel", in_possession: "Top bizdeyken", out_of_possession: "Top rakipteyken" };
+  const PHASE_LABEL = { overall: "Genel", in_possession: "Topa sahipken", out_of_possession: "Top rakipteyken" };
   const REDUCED_MOTION = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   function tNum(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
@@ -1984,7 +1984,7 @@
   function tTeamName(k) { return TEAM_NAMES[k] || k; }
   function tTeamCls(k) { return k === "Team B" ? "tb" : "ta"; }
   function tTeamColor(k) { return k === "Team B" ? "var(--team-b)" : "var(--team-a)"; }
-  function tPct(v) { return String(Math.round(v * 10) / 10).replace(".", ",") + "%"; }
+  function tPct(v) { return "%" + String(Math.round(v * 10) / 10).replace(".", ","); }
   function tEl(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -2091,7 +2091,7 @@
     else segs = segs.filter(function (s) { return s.phase === formPhase; });
     if (!segs.length) return;
     const total = Math.max(1, (meta.duration_sec || 0), segs.reduce(function (m, s) { return Math.max(m, s.end_sec); }, 0));
-    host.appendChild(tEl("div", "tac-sub", "Zaman çizelgesi (dolu: top bizde, çizgili: top rakipte; soluk: düşük güven)"));
+    host.appendChild(tEl("div", "tac-sub", "Zaman çizelgesi (dolu: topa sahipken, çizgili: top rakipteyken; soluk: düşük güven)"));
     const row = tEl("div", "tac-tl-row");
     segs.forEach(function (s) {
       const left = tClamp(s.start_sec / total * 100, 0, 100);
@@ -2333,7 +2333,7 @@
       any = true;
       host.appendChild(tEl("h3", "", "Diziliş"));
       const tb = tEl("table"); const hr = tEl("tr");
-      ["Takım", "Genel", "Top bizdeyken", "Top rakipteyken"].forEach(function (h) { hr.appendChild(tEl("th", "", h)); });
+      ["Takım", "Genel", "Topa sahipken", "Top rakipteyken"].forEach(function (h) { hr.appendChild(tEl("th", "", h)); });
       tb.appendChild(hr);
       TEAM_KEYS.forEach(function (team) {
         const tr = tEl("tr"); tr.appendChild(tEl("td", "", tTeamName(team)));
