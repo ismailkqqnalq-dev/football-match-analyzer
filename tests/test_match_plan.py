@@ -128,3 +128,11 @@ def test_tarayicida_plan_cizilir_ve_metin_kacislanir(tmp_path):
                              capture_output=True, text=True, timeout=90, encoding="utf-8").stdout
         assert dom.count('class="plan-item"') == n_items
         assert text in dom and "<img src=x" not in dom
+
+
+def test_anlar_goruntunun_tamamina_yayilir():
+    from modules.match_plan import MAX_TIMES, _spread
+
+    out = _spread([float(i) for i in range(100)])
+    assert len(out) == MAX_TIMES and out[0] == 0.0 and out[-1] == 99.0
+    assert _spread([1.0, 2.0]) == [1.0, 2.0]

@@ -68,11 +68,18 @@ def _pct(share: float) -> str:
     return f"%{share * 100:.0f}"
 
 
+def _spread(times: List[float]) -> List[float]:
+    """En çok MAX_TIMES an: hep ilk dakikalardan değil, görüntünün tamamına yayılmış."""
+    if len(times) <= MAX_TIMES:
+        return times
+    return [times[int(i)] for i in np.linspace(0, len(times) - 1, MAX_TIMES)]
+
+
 def _item(seen: str, evidence: str, tips: Tuple[str, str], source: str, screen: str,
           times: Optional[List[float]] = None) -> Dict[str, Any]:
     return {"seen": seen, "evidence": evidence, "weak": TRUST.get(source, 1.0) < MIN_TRUST,
             "try_if_opponent": tips[0], "try_if_own": tips[1],
-            "screen": screen, "times_sec": (times or [])[:MAX_TIMES]}
+            "screen": screen, "times_sec": _spread(times or [])}
 
 
 def _event_cells(summary: Dict[str, Any], team: str) -> List[Tuple[int, int, float, bool]]:
