@@ -94,22 +94,29 @@ def evaluate_events(
 
     time_range verilirse yalnızca o aralıktaki sistem olayları sayılır
     (etiketlenen parça videonun bir bölümüyse dışarıdaki olaylar yanlış alarm sayılmasın).
+    Sınırın hemen dışındaki (tolerans payı) olay bir etiketle eşleşirse doğru sayılır;
+    eşleşmezse etiketi komşu parçada olabileceğinden hesaba katılmaz.
     """
     if time_range is not None:
         lo, hi = time_range
         system = system[(system.time_sec >= lo - tolerance) & (system.time_sec <= hi + tolerance)]
     result: Dict[str, Any] = {"tolerance_sec": tolerance, "by_type": {}}
-    tp_all = team_ok = 0
+    tp_all = team_ok = n_sys = 0
     for et in EVENT_TYPES:
         s = system[system.event_type == et].reset_index(drop=True)
         g = gt[gt.event_type == et].reset_index(drop=True)
         pairs = match_events(s.time_sec.tolist(), g.time_sec.tolist(), tolerance)
-        result["by_type"][et] = _prf(len(pairs), len(s), len(g))
+        if time_range is not None:
+            matched = {i for i, _ in pairs}
+            n_type = sum(1 for i, t in enumerate(s.time_sec) if lo <= t <= hi or i in matched)
+        else:
+            n_type = len(s)
+        result["by_type"][et] = _prf(len(pairs), n_type, len(g))
+        n_sys += n_type
         tp_all += len(pairs)
         for i, j in pairs:
             if "team" in g and pd.notna(g.team[j]) and str(s.team[i]) == str(g.team[j]):
                 team_ok += 1
-    n_sys = int(system.event_type.isin(EVENT_TYPES).sum())
     n_gt = int(gt.event_type.isin(EVENT_TYPES).sum())
     result["overall"] = _prf(tp_all, n_sys, n_gt)
     result["overall"]["team_correct"] = team_ok

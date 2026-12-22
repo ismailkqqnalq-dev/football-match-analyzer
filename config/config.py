@@ -291,6 +291,17 @@ TEAM_CLASSIFIER_N_CLUSTERS = (
 
 # Renk uzayı ("LAB" ışık/gölge değişimlerine daha dayanıklıdır, "BGR" klasik mod)
 TEAM_COLOR_SPACE = "LAB"
+# True: forma özelliği = ön planın ortalama rengi [log parlaklık, a, b]; ton gölgeye
+# göre ölçeklenir. False: eski 60 boyutlu histogram betimleyicisi.
+# Varsayılan KAPALI: 7 sınav maçında ortalama doğruluk %84,8 -> %90,6 ama bir maçta
+# (N-pM3SXoSRM) 46/47 -> 42/47 düştü; yeni maçlarda doğrulanmadan açılmasın.
+TEAM_CLASSIFIER_TONE_FEATURE = False
+# Log parlaklığın ton yanındaki ağırlığı: gölgeyi bastıracak kadar küçük,
+# siyah-beyaz formayı ayıracak kadar büyük (6-24 arası sonuç birbirine yakın).
+TEAM_CLASSIFIER_LUMA_WEIGHT = 12.0
+# (Ton özelliği açıkken) gövde kırpıntısının LAB yayılımı bunun altındaysa kutu boştur (yalnız çim);
+# renk örneği sayılmaz. Etiketli gerçek oyuncularda en düşük değer 17.8.
+TEAM_CLASSIFIER_MIN_CROP_CONTRAST = 12.0
 # Fit sonrası yeni gelen bir track_id'nin takımını kalıcı olarak önbelleğe
 # kilitlemeden önce görülmesi gereken minimum örnek sayısı
 TEAM_CLASSIFIER_MIN_SAMPLES_FOR_LOCK = 3
