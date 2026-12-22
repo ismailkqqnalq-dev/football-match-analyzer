@@ -34,7 +34,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from config import config
 from modules.video_processor import VideoProcessor
-from modules.detector import ObjectDetector
+from modules.detector import ObjectDetector, iter_frame_detections
 from modules.tracker import PlayerTracker, BallTracker
 from modules.team_classifier import TeamClassifier
 from modules.perspective_transformer import PerspectiveTransformer
@@ -391,31 +391,10 @@ def main():
                         annotated_frame = vp.overlay_minimap(annotated_frame, minimap)
                     vp.write_frame(annotated_frame)
 
-            frame_batch = []
-            for frame_idx, frame in vp.read_frames():
-                if args.max_frames is not None and frame_idx >= args.max_frames:
-                    break
-
-                frame_batch.append((frame_idx, frame))
-                if len(frame_batch) >= batch_size:
-                    if batch_size > 1:
-                        batch_detections = detector.detect_batch([f for _, f in frame_batch])
-                    else:
-                        batch_detections = [detector.detect_frame(frame_batch[0][1])]
-
-                    for (f_idx, f), raw_detections in zip(frame_batch, batch_detections):
-                        process_frame(f_idx, f, raw_detections)
-                    frame_batch.clear()
-
-            if frame_batch:
-                if batch_size > 1 and len(frame_batch) > 1:
-                    batch_detections = detector.detect_batch([f for _, f in frame_batch])
-                else:
-                    batch_detections = [detector.detect_frame(f) for _, f in frame_batch]
-
-                for (f_idx, f), raw_detections in zip(frame_batch, batch_detections):
-                    process_frame(f_idx, f, raw_detections)
-                frame_batch.clear()
+            for f_idx, f, raw_detections in iter_frame_detections(
+                vp.read_frames(), detector, batch_size, max_frames=args.max_frames
+            ):
+                process_frame(f_idx, f, raw_detections)
 
             # --- Video döngüsü bitti: Adım 6 dışa aktarım ---
             print("\n" + "=" * 60)
