@@ -79,6 +79,21 @@ def test_evaluate_events_time_range_ignores_events_outside_labelled_clip():
     assert res["by_type"]["completed_pass"]["precision"] == 1.0
 
 
+def test_evaluate_events_margin_event_counts_only_when_matched():
+    # Parça 0-120 sn. 120.3'teki olayın etiketi (120.6) komşu parçada: yanlış alarm değil.
+    system = pd.DataFrame({"time_sec": [50.0, 119.5, 120.3], "event_type": ["completed_pass"] * 3, "team": ["Team A"] * 3})
+    gt = pd.DataFrame({"time_sec": [50.0], "event_type": ["completed_pass"], "team": ["Team A"]})
+    res = evaluate_events(system, gt, time_range=(0.0, 120.0))
+    # Aralığın içindeki eşleşmeyen olay (119.5) hâlâ yanlış alarmdır.
+    assert res["by_type"]["completed_pass"]["system"] == 2
+    assert res["overall"]["system"] == 2
+
+    # Sınırın dışındaki olay parçanın kendi etiketiyle eşleşirse doğru sayılır.
+    gt = pd.DataFrame({"time_sec": [50.0, 119.8], "event_type": ["completed_pass"] * 2, "team": ["Team A"] * 2})
+    res = evaluate_events(system.drop(index=1), gt, time_range=(0.0, 120.0))
+    assert res["overall"]["tp"] == res["overall"]["system"] == 2
+
+
 def test_evaluate_possession_agreement_and_coverage():
     timeline = pd.DataFrame({
         "timestamp_sec": [0.1, 0.5, 0.9, 1.2, 1.6, 2.5],
