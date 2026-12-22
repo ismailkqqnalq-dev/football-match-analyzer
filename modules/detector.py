@@ -17,7 +17,9 @@ Tasarım notu (OOP - Dependency Inversion):
 
 import os
 import sys
-from typing import Dict, List, Optional
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -342,6 +344,65 @@ class ObjectDetector:
             return []
 
         return self._predict_batch_with_oom_fallback(frames)
+
+
+def iter_frame_detections(
+    frames: Iterable[Tuple[int, np.ndarray]],
+    detector: Any,
+    batch_size: int,
+    max_frames: Optional[int] = None,
+    prefetch_batches: Optional[int] = None,
+) -> Iterator[Tuple[int, np.ndarray, List[Dict]]]:
+    """
+    Kareleri batch'ler hâlinde tespit edip (kare_no, kare, tespitler) olarak sırayla verir.
+
+    prefetch_batches > 0 ise tespit tek bir iş parçacığında, tüketicinin en fazla bu
+    kadar batch önünde yürür; GPU tespit yaparken CPU takip/kalibrasyona devam eder.
+    Batch sınırları ve sıra iki modda da aynıdır.
+    """
+    if prefetch_batches is None:
+        prefetch_batches = int(getattr(config, "DETECTION_PREFETCH_BATCHES", 0) or 0)
+
+    def _batches():
+        batch = []
+        for frame_idx, frame in frames:
+            if max_frames is not None and frame_idx >= max_frames:
+                break
+            batch.append((frame_idx, frame))
+            if len(batch) >= batch_size:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+
+    def _detect(batch):
+        images = [frame for _, frame in batch]
+        if len(images) > 1:
+            return detector.detect_batch(images)
+        return [detector.detect_frame(images[0])]
+
+    def _emit(batch, detections):
+        for (frame_idx, frame), raw_detections in zip(batch, detections):
+            yield frame_idx, frame, raw_detections
+
+    if prefetch_batches <= 0:
+        for batch in _batches():
+            yield from _emit(batch, _detect(batch))
+        return
+
+    pending: deque = deque()
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="detect-prefetch")
+    try:
+        for batch in _batches():
+            pending.append((batch, executor.submit(_detect, batch)))
+            if len(pending) > prefetch_batches:
+                done_batch, future = pending.popleft()
+                yield from _emit(done_batch, future.result())
+        while pending:
+            done_batch, future = pending.popleft()
+            yield from _emit(done_batch, future.result())
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
 
 
 # ----------------------------------------------------------------------

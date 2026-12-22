@@ -120,6 +120,9 @@ DETECTION_BATCH_SIZE = 8
 # Video çözmeyi ayrı iş parçacığında yapıp sınırlı kuyruğa koyar (kare sayısı; 0 = kapalı)
 VIDEO_PREFETCH_QUEUE_SIZE = 12
 
+# Tespit (GPU) ayrı iş parçacığında, takip/kalibrasyonun (CPU) bu kadar batch önünde yürür (0 = kapalı)
+DETECTION_PREFETCH_BATCHES = 1
+
 # Tespit güven eşiği: Bu değerin altındaki tespitler göz ardı edilir.
 DETECTION_CONFIDENCE_THRESHOLD = 0.3
 
