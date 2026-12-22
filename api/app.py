@@ -65,6 +65,7 @@ _ALLOWED_TOP_LEVEL_ARTIFACTS = {
     "model_manifest.json",
     "formation_phases.json",
     "zone_summary.json",
+    "match_plan.json",
 }
 _ALLOWED_ML_ARTIFACTS = {
     "ml_analysis_summary.json",

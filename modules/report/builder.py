@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from config import config
 from modules.advanced_stats import compute_advanced_passing_stats
+from modules.match_plan import OUTPUT_NAME as _PLAN_FILENAME, write_match_plan
 
 _TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -394,6 +395,7 @@ def build_report_payload(run_dir: str, tv_dir: Optional[str] = None) -> Dict[str
         "manual_events": manual_events_payload,
         "tv_passes": _extract_tv_passes(run_dir, tv_dir),
         "tactics": _extract_tactics(run_dir),
+        "match_plan": _read_tactic_json(run_dir, _PLAN_FILENAME),
     }
     return _strip_urls(payload)
 
@@ -411,6 +413,7 @@ def build_match_report(
     with open(tpl_path, "r", encoding="utf-8") as fh:
         template_html = fh.read()
 
+    write_match_plan(run_dir)  # diziliş ve bölge özetlerinden türer; main.py ve build_report.py buradan geçer
     payload = build_report_payload(run_dir, tv_dir=tv_dir)
     json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     # '<' karakterini JSON içinde \u003c yap: </script> ve <!--<script> dizileri HTML ayrıştırıcısını bozamaz

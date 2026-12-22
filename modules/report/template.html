@@ -459,6 +459,10 @@
   .insight-list li:last-child { border-bottom: 0; }
   .insight-times { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .tac-empty { color: var(--muted); font-size: 0.9rem; padding: 14px 4px; overflow-wrap: anywhere; }
+  .plan-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: var(--panel-2); font-size: 0.88rem; overflow-wrap: anywhere; }
+  .plan-item p { margin: 6px 0 0; }
+  .plan-seen { font-weight: 700; font-size: 0.98rem; }
+  .plan-weak { color: #fbbf24; font-size: 0.8rem; font-weight: 700; }
   #print-tactics { display: none; }
   #print-tactics table { border-collapse: collapse; margin: 4px 0 10px; font-size: 0.85rem; }
   #print-tactics th, #print-tactics td { border: 1px solid #d1d5db; padding: 3px 8px; text-align: center; }
@@ -509,6 +513,7 @@
     <button class="tab-btn" data-tab="summary">Maç Özeti</button>
     <button class="tab-btn" data-tab="formation">Diziliş</button>
     <button class="tab-btn" data-tab="zones">Bölgeler</button>
+    <button class="tab-btn" data-tab="plan">Maç Planı</button>
     <button class="tab-btn" data-tab="clips">Toplantı Klipleri (<span id="playlist-count">0</span>)</button>
     <button class="tab-btn" data-tab="manual">Olay Ekle</button>
   </nav>
@@ -571,6 +576,22 @@
         </div>
       </div>
       <div id="zone-notes" class="note-box" style="display:none;"></div>
+    </div>
+  </section>
+
+  <!-- TAB: MAÇ PLANI -->
+  <section id="tab-plan" class="tab-panel">
+    <div class="card">
+      <div class="toolbar">
+        <div class="ctl-group" id="plan-team-btns">
+          <label class="grp-title">Sizin takımınız:</label>
+          <button class="pill-btn active" type="button" data-val="Team A">Takım A</button>
+          <button class="pill-btn" type="button" data-val="Team B">Takım B</button>
+        </div>
+      </div>
+      <div id="plan-empty" class="tac-empty" style="display:none;"></div>
+      <div id="plan-body" class="tac-grid"></div>
+      <div id="plan-notes" class="note-box" style="display:none;"></div>
     </div>
   </section>
 
@@ -2011,6 +2032,18 @@
     el.textContent = list.join(" ");
   }
 
+  function tTimeButtons(times, title) {
+    const box = tEl("div", "insight-times");
+    times.forEach(function (s) {
+      const b = tEl("button", "pill-btn", "▶ " + fmtTime(s));
+      b.type = "button";
+      b.title = "Videoda bu ana git (önce üstten maç videosunu bağlayın)";
+      b.addEventListener("click", function () { playEventClip({ start_time_sec: s, end_time_sec: s }, title); });
+      box.appendChild(b);
+    });
+    return box;
+  }
+
   // ---------------- Diziliş ----------------
   const FORM = TAC.formation || null;
   let formPhase = "overall";
@@ -2280,17 +2313,7 @@
       li.appendChild(tEl("div", "", i.text));
       const times = (Array.isArray(i.times_sec) ? i.times_sec : []).filter(function (x) { return tNum(x) !== null; }).slice(0, 6);
       if (tNum(i.evidence_count) !== null) li.appendChild(tEl("div", "tac-sub", i.evidence_count + " olay"));
-      if (times.length) {
-        const box = tEl("div", "insight-times");
-        times.forEach(function (s) {
-          const b = tEl("button", "pill-btn", "▶ " + fmtTime(s));
-          b.type = "button";
-          b.title = "Videoda bu ana git (önce üstten maç videosunu bağlayın)";
-          b.addEventListener("click", function () { playEventClip({ start_time_sec: s, end_time_sec: s }, i.text); });
-          box.appendChild(b);
-        });
-        li.appendChild(box);
-      }
+      if (times.length) li.appendChild(tTimeButtons(times, i.text));
       ul.appendChild(li);
     });
   }
@@ -2325,7 +2348,74 @@
     zoneRender();
   }
 
-  // ---------------- Yazdırma: iki ekranın sade hâli ----------------
+  // ---------------- Maç planı ----------------
+  const PLAN = DATA.match_plan || null;
+  const PLAN_TEAMS = (PLAN && PLAN.teams) || {};
+  const PLAN_SCREENS = { zones: "Bölgeler", formation: "Diziliş", summary: "Maç Özeti" };
+  let planOwn = "Team A";
+
+  function planLine(label, text) {
+    const p = tEl("p");
+    p.appendChild(tEl("strong", "", label + ": "));
+    p.appendChild(document.createTextNode(text));
+    return p;
+  }
+  function planRender() {
+    const body = document.getElementById("plan-body");
+    body.textContent = "";
+    TEAM_KEYS.slice().sort(function (a, b) { return (a === planOwn) - (b === planOwn); }).forEach(function (team) {  // önce rakip
+      const t = PLAN_TEAMS[team];
+      if (!t) return;
+      const own = team === planOwn;
+      const col = tEl("div", "plan-team");
+      const head = tEl("div", "tac-head");
+      head.appendChild(tEl("span", "tac-name " + tTeamCls(team), (own ? "Sizin takımınız: " : "Rakip: ") + tTeamName(team)));
+      col.appendChild(head);
+      if (!t.items.length) col.appendChild(tEl("p", "tac-sub", "Bu takım için kanıtı yeterli bir madde çıkmadı."));
+      t.items.forEach(function (i) {
+        const card = tEl("div", "plan-item");
+        if (i.weak) card.appendChild(tEl("div", "plan-weak", "Zayıf işaret: videodan doğrulamadan kullanmayın"));
+        card.appendChild(tEl("div", "plan-seen", i.seen));
+        card.appendChild(planLine("Kanıt", i.evidence));
+        card.appendChild(planLine("Ne denenebilir", own ? i.try_if_own : i.try_if_opponent));
+        const box = tTimeButtons(i.times_sec, i.seen);
+        if (PLAN_SCREENS[i.screen]) {
+          const b = tEl("button", "pill-btn", PLAN_SCREENS[i.screen] + " ekranına git");
+          b.type = "button";
+          b.addEventListener("click", function () { document.querySelector('.tab-btn[data-tab="' + i.screen + '"]').click(); });
+          box.appendChild(b);
+        }
+        card.appendChild(box);
+        col.appendChild(card);
+      });
+      t.insufficient.forEach(function (n) {
+        col.appendChild(tEl("p", "tac-sub", n.topic + ": " + n.text + ". " + n.reason));
+      });
+      if (t.no_pattern.length) col.appendChild(tEl("p", "tac-sub", "Belirgin fark görülmeyenler: " + t.no_pattern.join(", ") + "."));
+      body.appendChild(col);
+    });
+  }
+  function planInit() {
+    if (!Object.keys(PLAN_TEAMS).length) {
+      tShowEmpty("plan-empty", "plan-body", PLAN
+        ? "Maç planı çıkarılamadı: yeterli veri yok. " + (PLAN.reason || "")
+        : "Bu koşu için maç planı verisi yok (eski bir koşu olabilir). Raporu yeniden üretmek için analizi yeni sürümle çalıştırın.");
+      document.getElementById("plan-team-btns").style.display = "none";
+      return;
+    }
+    document.querySelectorAll("#plan-team-btns .pill-btn").forEach(function (b) {
+      b.textContent = tTeamName(b.getAttribute("data-val"));
+      b.addEventListener("click", function () {
+        planOwn = b.getAttribute("data-val");
+        document.querySelectorAll("#plan-team-btns .pill-btn").forEach(function (o) { o.classList.toggle("active", o === b); });
+        planRender();
+      });
+    });
+    tNotes("plan-notes", PLAN.notes);
+    planRender();
+  }
+
+  // ---------------- Yazdırma: taktik ekranlarının sade hâli ----------------
   function tacPrint() {
     const host = document.getElementById("print-tactics");
     let any = false;
@@ -2375,11 +2465,24 @@
         });
       });
     }
+    TEAM_KEYS.forEach(function (team) {
+      const t = PLAN_TEAMS[team];
+      if (!t || !t.items.length) return;
+      any = true;
+      host.appendChild(tEl("h3", "", "Maç planı — " + tTeamName(team)));
+      t.items.forEach(function (i) {
+        host.appendChild(tEl("p", "", "• " + (i.weak ? "(Zayıf işaret) " : "") + i.seen + " " + i.evidence));
+        host.appendChild(planLine("Rakibinizse", i.try_if_opponent));
+        host.appendChild(planLine("Sizin takımınızsa", i.try_if_own));
+      });
+    });
+    if (any && PLAN && PLAN.notes) host.appendChild(tEl("p", "", PLAN.notes.join(" ")));
     if (any) host.classList.add("has-data");
   }
 
   formInit();
   zoneInit();
+  planInit();
   tacPrint();
 
 })();
