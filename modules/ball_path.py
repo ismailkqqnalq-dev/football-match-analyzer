@@ -65,6 +65,10 @@ class BallPathParams:
     foot_run_span_sec: float = 3.0  # ek cezanın tavana ulaştığı süre
     body_pen: float = 0.8         # oyuncu gövdesinin içindeki aday cezası (forma/şort)
     free_bonus: float = 0.3       # hiçbir oyuncu kutusuna girmeyen (boşta/uçan) aday bonusu
+    static_pen: float = 1.5       # saha üzerinde uzun süre aynı yerde duran aday cezası (penaltı noktası, yedek top, ağdaki kutu)
+    static_run0_sec: float = 2.0  # bu süreden sonra "duran nesne" cezası artmaya başlar
+    static_span_sec: float = 3.0  # ceza tavanına ulaşma süresi
+    static_cell_m: float = 1.0    # "aynı yer" hücre boyutu (m)
     foot_zone_frac: float = 0.25  # kutunun alt bu oranı ayak bölgesi
     foot_zone_pad: float = 0.3    # ayak bölgesinin yanlara/aşağı taşma payı (kutu genişliği oranı)
     min_keep_conf: float = 0.0    # bunun altındaki seçilmiş adaylar yazılmaz
@@ -185,6 +189,34 @@ def _foot_runs(c: pd.DataFrame, fps: float, gap_sec: float = 0.2) -> np.ndarray:
     return run
 
 
+def static_runs(c: pd.DataFrame, fps: float, cell_m: float, gap_sec: float = 1.0) -> np.ndarray:
+    """Her aday için, saha üzerinde aynı hücrede kesintisiz (<=gap_sec boşluklu) aday görülen süre (sn; duran nesne seyrek tespit edilse de sayılsın diye boşluk payı 1 sn).
+
+    Hareketli top bir hücrede kısa kalır; penaltı noktası, yedek top, ağdaki kutu gibi duran nesneler uzun.
+    İki kaydırmalı ızgaranın büyüğü alınır (hücre sınırı titreşimi için). Saha konumu yoksa 0.
+    """
+    run = np.zeros(len(c))
+    ok = ~np.isnan(c["pitch_x"].to_numpy(dtype=float)) & ~np.isnan(c["pitch_y"].to_numpy(dtype=float))
+    if not ok.any() or fps <= 0:
+        return run
+    f_all = c["frame_idx"].to_numpy()
+    px = c["pitch_x"].to_numpy(dtype=float)
+    py = c["pitch_y"].to_numpy(dtype=float)
+    for off in (0.0, 0.5):
+        gx = np.floor(np.where(ok, px, 0) / cell_m + off).astype(np.int64)
+        gy = np.floor(np.where(ok, py, 0) / cell_m + off).astype(np.int64)
+        key = gx * 100003 + gy
+        pos = np.flatnonzero(ok)
+        order = pos[np.lexsort((f_all[pos], key[pos]))]
+        k, f = key[order], f_all[order]
+        new = np.r_[True, (k[1:] != k[:-1]) | ((f[1:] - f[:-1]) > gap_sec * fps)]
+        starts = np.flatnonzero(new)
+        rid = np.cumsum(new) - 1
+        dur = (np.maximum.reduceat(f, starts) - np.minimum.reduceat(f, starts)) / fps
+        run[order] = np.maximum(run[order], dur[rid])
+    return run
+
+
 def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarray:
     """Adayın kendi başına puanı (süreklilikten bağımsız)."""
     s = 25.0 / fps
@@ -196,6 +228,9 @@ def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarra
         ey = np.maximum(0.0, np.maximum(-py, py - config.PITCH_WIDTH_M) - p.off_margin_m)
     excess = np.nan_to_num(np.hypot(ex, ey))
     e = e - np.minimum(p.off_pen_per_m * excess, p.off_pen_cap) * s
+    if p.static_pen > 0:
+        sr = static_runs(c, fps, p.static_cell_m)
+        e = e - p.static_pen * np.clip((sr - p.static_run0_sec) / max(p.static_span_sec, 1e-6), 0.0, 1.0) * s
     if "zone" in c.columns:
         zone = c["zone"].to_numpy()
         run = c["foot_run_sec"].to_numpy(dtype=float)
@@ -243,15 +278,23 @@ def select_ball_path(
     f_val: List[np.ndarray] = [None] * T
     back: List[np.ndarray] = [None] * T   # (n, 2): önceki grup, önceki aday (-1 = yol başlangıcı, -2 = bu yoldan önce)
     best_val, best_ptr = 0.0, (-1, -1)
+    pref_val = np.zeros(T)                 # grup t'ye kadar (dahil) en iyi yol değeri
+    pref_ptr: List[Tuple[int, int]] = [(-1, -1)] * T
     lo_ptr = 0
     for t in range(T):
         a, b = start[t], ends[t]
         n = b - a
         e = e_all[a:b]
-        val = e - p.start_penalty + best_val
-        bk = np.tile(np.array(best_ptr, dtype=np.int64), (n, 1))
         # kırılma sonrası önceki gruplara bağlanılamaz
         last_brk = brk[np.searchsorted(brk, ufr[t], side="right") - 1] if len(brk) and brk[0] <= ufr[t] else None
+        # Yeni yol parçası, önceki parçadan en az max_gap kare (ya da bir kırılma) sonra başlayabilir:
+        # daha yakın "atlama" ulaşılabilirlik denetiminden kaçar (ışınlanma), bunun yerine boşluk bırakılır.
+        i0 = int(np.searchsorted(ufr, ufr[t] - max_gap - 1, side="right")) - 1
+        if last_brk is not None:
+            i0 = max(i0, int(np.searchsorted(ufr, last_brk, side="left")) - 1)
+        s_val, s_ptr = (pref_val[i0], pref_ptr[i0]) if i0 >= 0 else (0.0, (-1, -1))
+        val = e - p.start_penalty + s_val
+        bk = np.tile(np.array(s_ptr, dtype=np.int64), (n, 1))
         while lo_ptr < t and ufr[t] - ufr[lo_ptr] > max_gap:
             lo_ptr += 1
         for tp in range(t - 1, lo_ptr - 1, -1):
@@ -279,6 +322,7 @@ def select_ball_path(
         back[t] = bk
         if val.max() > best_val:
             best_val, best_ptr = float(val.max()), (t, int(val.argmax()))
+        pref_val[t], pref_ptr[t] = best_val, best_ptr
     chosen: List[int] = []
     t, j = best_ptr
     while t >= 0:
