@@ -129,6 +129,14 @@ RFDETR_PLAYER_RESOLUTION = 960       # modelin eğitildiği çözünürlük
 RFDETR_PLAYER_CONFIDENCE = 0.5       # CLI: --player-conf; 0.7'de bulma 0,89, yanlış alarm 1,58 -> 1,28/kare
 RFDETR_PLAYER_CLASS_MATCH_IOU = 0.5  # YOLO kutusuyla en az bu kadar örtüşen oyuncu, sınıfını YOLO'dan alır
 
+# Saha dışı eleme (deneysel, KAPALI): ayağı çim alanın dışında kalan RF-DETR kutusunu atar (koşu pisti/beton üstündeki
+# teknik ekip, yedek, seyirci). Çim üstündeki yan hakemi ve çizgi dışındaki yedeği elemez; pistten taç atan oyuncuyu
+# kısa süre düşürebilir. 43 tribün karesinde yanlış alarmın yalnız ~%11'ini, neredeyse tek maçta giderdi.
+RFDETR_OFF_PITCH_FILTER = False
+RFDETR_OFF_PITCH_FOOT_MARGIN = 0.03  # ayak çim sınırının en az bu kadar (kutu boyu oranı) içinde olmalı
+RFDETR_OFF_PITCH_MIN_SATURATION = 60 # çim bundan solgunsa (gece/alacakaranlık) maskeye güvenilmez, eleme yapılmaz
+RFDETR_OFF_PITCH_MAX_FRACTION = 0.25 # karedeki kişilerin bundan fazlası dışarıda çıkıyorsa maske yanlıştır, eleme yapılmaz
+
 # Video çözmeyi ayrı iş parçacığında yapıp sınırlı kuyruğa koyar (kare sayısı; 0 = kapalı)
 VIDEO_PREFETCH_QUEUE_SIZE = 12
 

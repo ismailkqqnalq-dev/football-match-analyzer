@@ -137,3 +137,41 @@ def test_cli_varsayilan_yolo_ve_eksik_agirlikta_temiz_cikis(monkeypatch, tmp_pat
     with pytest.raises(SystemExit) as exc:
         main_module.main()
     assert exc.value.code == 1 and "ağırlığı bulunamadı" in capsys.readouterr().err
+
+
+def _pitch_frame(grass=(60, 160, 60)):
+    """Üstü kırmızı pist (0-119), altı çim (120-399) olan kare; ortasında beyaz orta saha çizgisi."""
+    frame = np.full((400, 400, 3), grass, np.uint8)
+    frame[:120] = (60, 60, 170)
+    frame[120:, 198:202] = 255
+    return frame
+
+
+# Pistteki kişi, sahadaki dört oyuncu, ayağı kare altında kesik kişi
+_PITCH_BOXES = np.array(
+    [[50, 60, 70, 105], [90, 150, 110, 200], [250, 150, 270, 200], [30, 250, 60, 320], [0, 90, 20, 135], [300, 340, 340, 400]],
+    float,
+)
+
+
+def test_saha_disi_eleme_yalniz_cim_disindakini_isaretler():
+    assert dm.off_pitch_mask(_pitch_frame(), _PITCH_BOXES).tolist() == [True] + [False] * 5
+    assert dm.off_pitch_mask(_pitch_frame(), np.zeros((0, 4))).tolist() == []
+
+
+def test_saha_disi_eleme_kuskuda_kimseyi_elemez():
+    pale, no_grass = _pitch_frame((100, 112, 100)), np.zeros((400, 400, 3), np.uint8)
+    many_off = np.vstack([_PITCH_BOXES, _PITCH_BOXES[[0, 0, 0]]])  # 4/9 kişi dışarıda: maske şüpheli
+    assert not dm.off_pitch_mask(pale, _PITCH_BOXES).any()
+    assert not dm.off_pitch_mask(no_grass, _PITCH_BOXES).any()
+    assert not dm.off_pitch_mask(_pitch_frame(), many_off).any()
+
+
+def test_saha_disi_eleme_varsayilan_kapali_acilinca_kutuyu_atar(det, monkeypatch):
+    det.player_model.boxes = _PITCH_BOXES.tolist()
+    count = lambda out: sum(d["class_name"] != "ball" for d in out)
+    assert config.RFDETR_OFF_PITCH_FILTER is False
+    assert count(det.detect_frame(_pitch_frame())) == 6
+    monkeypatch.setattr(config, "RFDETR_OFF_PITCH_FILTER", True)
+    assert count(det.detect_frame(_pitch_frame())) == 5
+    assert [count(d) for d in det.detect_batch([_pitch_frame(), FRAME])] == [5, 6]

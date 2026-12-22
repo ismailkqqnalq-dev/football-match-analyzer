@@ -443,6 +443,51 @@ class ObjectDetector:
         return self._predict_batch_with_oom_fallback(frames)
 
 
+def off_pitch_mask(frame: np.ndarray, boxes: np.ndarray) -> np.ndarray:
+    """
+    Ayağı çim alanın dışında kalan kutuları işaretler (True = saha dışı); homografi kullanmaz.
+
+    Saha görüntüde dışbükeydir: karedeki kişilerin çoğunun bastığı büyük yeşil bölgenin dışbükey zarfı saha sayılır.
+    Kuşkuda kimseyi elemez: çim bulunamadı/solgun, çok kişi dışarıda çıktı ya da ayak kare altında kesik.
+    """
+    boxes = np.asarray(boxes, dtype=float).reshape(-1, 4)
+    keep_all = np.zeros(len(boxes), dtype=bool)
+    if not len(boxes):
+        return keep_all
+
+    scale = 480.0 / frame.shape[1]
+    small = cv2.GaussianBlur(cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), (3, 3), 0)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    grass = cv2.inRange(hsv, (22, 30, 25), (95, 255, 255))
+    grass = cv2.morphologyEx(grass, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    grass = cv2.morphologyEx(grass, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))  # saha çizgileri çimi bölmesin
+    # Kare kenarı saha sınırı değildir: maske dışarı doğru uzatılır
+    pad = 40
+    n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.copyMakeBorder(grass, pad, pad, pad, pad, cv2.BORDER_REPLICATE), connectivity=4
+    )
+
+    feet = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2.0, boxes[:, 3]] * scale + pad
+    margin = config.RFDETR_OFF_PITCH_FOOT_MARGIN * (boxes[:, 3] - boxes[:, 1]) * scale
+    foot_visible = boxes[:, 3] < frame.shape[0] - 3
+    off, pitch_label = None, 0
+    for label in range(1, n_labels):
+        if stats[label, cv2.CC_STAT_AREA] < 0.1 * grass.size:
+            continue
+        contours, _ = cv2.findContours((labels == label).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        hull = cv2.convexHull(np.vstack(contours)).astype(np.float32)
+        inside = np.array([cv2.pointPolygonTest(hull, (float(x), float(y)), True) for x, y in feet])
+        outside = (inside < margin) & foot_visible
+        if off is None or outside.sum() < off.sum():
+            off, pitch_label = outside, label
+
+    if off is None or off.mean() > config.RFDETR_OFF_PITCH_MAX_FRACTION:
+        return keep_all
+    if np.median(hsv[..., 1][labels[pad:-pad, pad:-pad] == pitch_label]) < config.RFDETR_OFF_PITCH_MIN_SATURATION:
+        return keep_all
+    return off
+
+
 class RFDETRPlayerDetector(ObjectDetector):
     """
     Oyuncu kutularını RF-DETR'den (tek sınıf `person`), topu ve kaleci/hakem sınıfını YOLO'dan alan dedektör.
@@ -486,13 +531,13 @@ class RFDETRPlayerDetector(ObjectDetector):
 
     # ----------------------------------------------------------------
     def detect_frame(self, frame: np.ndarray) -> List[Dict]:
-        return self._replace_humans(super().detect_frame(frame), self._predict_players([frame])[0])
+        return self._replace_humans(super().detect_frame(frame), self._predict_players([frame])[0], frame)
 
     def detect_batch(self, frames: List[np.ndarray]) -> List[List[Dict]]:
         if not frames:
             return []
         yolo_dets = super().detect_batch(frames)
-        return [self._replace_humans(d, p) for d, p in zip(yolo_dets, self._predict_players(frames))]
+        return [self._replace_humans(d, p, f) for d, p, f in zip(yolo_dets, self._predict_players(frames), frames)]
 
     def _predict_players(self, frames: List[np.ndarray]) -> List[Any]:
         """RF-DETR'yi toplu çalıştırır; ekran kartı belleği yetmezse kareleri yarıya bölerek yeniden dener."""
@@ -508,7 +553,7 @@ class RFDETRPlayerDetector(ObjectDetector):
         mid = len(frames) // 2
         return self._predict_players(frames[:mid]) + self._predict_players(frames[mid:])
 
-    def _replace_humans(self, detections: List[Dict], players: Any) -> List[Dict]:
+    def _replace_humans(self, detections: List[Dict], players: Any, frame: np.ndarray) -> List[Dict]:
         """YOLO'nun insan kutularını RF-DETR kutularıyla değiştirir (liste nesnesi ve top adayları korunur)."""
         humans = [d for d in detections if d["class_name"] in self._human_class_ids]
         yolo_class: Dict[int, str] = {}
@@ -521,7 +566,10 @@ class RFDETRPlayerDetector(ObjectDetector):
                     yolo_class[int(p)] = humans[h]["class_name"]
 
         merged = [d for d in detections if d["class_name"] not in self._human_class_ids]
+        off_pitch = off_pitch_mask(frame, players.xyxy) if config.RFDETR_OFF_PITCH_FILTER else None
         for i, (box, conf) in enumerate(zip(players.xyxy, players.confidence)):
+            if off_pitch is not None and off_pitch[i]:
+                continue
             name = yolo_class.get(i, "player")
             merged.append({
                 "bbox": [float(v) for v in box],
