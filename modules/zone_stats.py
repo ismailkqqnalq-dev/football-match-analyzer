@@ -147,8 +147,8 @@ def _where_text(kind: str, k: int) -> str:
     if kind == "cell":
         return _name(k)
     if kind == "lane":
-        return f"{LANES[k][1]} (tüm bölümler)"
-    return f"{THIRDS[k][1]} bölümü (tüm koridorlar)"
+        return LANES[k][1]
+    return f"{THIRDS[k][1]} bölümü"
 
 
 def _times(t: np.ndarray, mask: np.ndarray) -> List[float]:
@@ -165,21 +165,21 @@ def _insights(ev: Dict[str, np.ndarray]) -> List[Dict[str, Any]]:
     if g:
         kind, k, n, m = g
         total = int((ev["loss_cell"] >= 0).sum())
-        out.append({"text": f"Topu en çok şu bölgede kaybetti: {_where_text(kind, k)} ({n}/{total}).",
+        out.append({"text": f"En çok top kaybı: {_where_text(kind, k)} ({total} kaybın {n} tanesi).",
                     "evidence_count": n, "times_sec": _times(ev["loss_t"][ev["loss_cell"] >= 0], m)})
 
     g = _best_group(ev["regain_cell"])
     if g:
         kind, k, n, m = g
         total = int((ev["regain_cell"] >= 0).sum())
-        out.append({"text": f"Topu en çok şu bölgede kazandı: {_where_text(kind, k)} ({n}/{total}).",
+        out.append({"text": f"En çok top kazanma: {_where_text(kind, k)} ({total} kazanmanın {n} tanesi).",
                     "evidence_count": n, "times_sec": _times(ev["regain_t"][ev["regain_cell"] >= 0], m)})
 
     g = _best_group(ev["pass_cell"])
     if g:
         kind, k, n, m = g
         total = int((ev["pass_cell"] >= 0).sum())
-        out.append({"text": f"Pas girişimlerinin en çok başladığı bölge: {_where_text(kind, k)} ({n}/{total}).",
+        out.append({"text": f"Pasların en çok başladığı yer: {_where_text(kind, k)} ({total} pasın {n} tanesi).",
                     "evidence_count": n, "times_sec": _times(ev["pass_t"][ev["pass_cell"] >= 0], m)})
 
     # bölüm bazında en düşük pas isabeti (en az MIN_EVIDENCE deneme)
@@ -198,8 +198,8 @@ def _insights(ev: Dict[str, np.ndarray]) -> List[Dict[str, Any]]:
                 best = (acc, k, n, c, m)
     if best:
         acc, k, n, c, m = best
-        out.append({"text": f"En düşük pas isabeti {THIRDS[k][1].lower()} bölümünde: %{acc * 100:.0f} ({c}/{n}).",
-                    "evidence_count": n, "times_sec": _times(t_ok, m)})
+        out.append({"text": f"Pas isabetinin en düşük olduğu yer: {THIRDS[k][1]} bölümü, %{acc * 100:.0f} ({n} pasın {c} tanesi isabetli).",
+                    "evidence_count": n, "times_sec": _times(t_ok, m & ~done)})  # klipler: isabetsiz paslar
     return out[:MAX_INSIGHTS]
 
 
