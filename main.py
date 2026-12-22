@@ -34,6 +34,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from config import config
 from modules.video_processor import VideoProcessor
+from modules.deferred_video import annotate_frame
 from modules.detector import ObjectDetector, RFDETRPlayerDetector, iter_frame_detections
 from modules.tracker import PlayerTracker, BallTracker
 from modules.team_classifier import TeamClassifier
@@ -300,9 +301,12 @@ def main():
     ball_path_on = config.BALL_PATH_ENABLED if args.ball_path is None else args.ball_path
     ball_path_on = bool(ball_path_on and (enable_csv or enable_sql) and hasattr(detector, "enable_ball_candidates"))
     ball_collector = None
+    # Top yolu maç bitince seçildiği için video, yol seçildikten sonra tek geçişte yazılır (modules/deferred_video.py)
+    defer_video = bool(ball_path_on and output_video_path)
+    annot_spool = None
 
     vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}
-    with VideoProcessor(args.input, output_video_path, **vp_kwargs) as vp:
+    with VideoProcessor(args.input, None if defer_video else output_video_path, **vp_kwargs) as vp:
         effective_fps = vp.fps
         if ball_path_on:
             from modules.ball_path import BallCandidateCollector
@@ -312,6 +316,10 @@ def main():
                 config.BALL_PATH_HI_IMGSZ, config.BALL_PATH_HI_STRIDE,
             )
             ball_collector = BallCandidateCollector(effective_fps)
+            if defer_video:
+                from modules.deferred_video import AnnotationSpool
+
+                annot_spool = AnnotationSpool()
             print(
                 f"[Top Yolu] Çok adaylı yol seçimi açık (aday eşiği={config.BALL_PATH_CONF}, "
                 f"ikinci geçiş={config.BALL_PATH_HI_IMGSZ or 'yok'}/her {config.BALL_PATH_HI_STRIDE} kare)."
@@ -424,17 +432,14 @@ def main():
                 exporter.append_frame_data(frame_idx, all_tracked)
 
                 # 8) Çıktı videosu aktifse kare üzerine çiz ve yaz
-                if getattr(vp, "has_writer", output_video_path is not None):
-                    annotated_frame = vp.draw_detections(frame, all_tracked, inplace=True)
-                    cv2.putText(
-                        annotated_frame,
-                        f"Frame: {frame_idx} | Oyuncu: {len(tracked_players)} | Top: {'Var' if tracked_ball else 'Yok'}",
-                        (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2
-                    )
-                    if show_minimap and transformer.is_calibrated and motion_matrix is not None:
-                        minimap = transformer.draw_pitch_minimap(all_tracked)
-                        annotated_frame = vp.overlay_minimap(annotated_frame, minimap)
-                    vp.write_frame(annotated_frame)
+                draw_map = bool(show_minimap and transformer.is_calibrated and motion_matrix is not None)
+                if annot_spool is not None:
+                    annot_spool.add(frame_idx, [d for d in all_tracked if d is not tracked_ball],
+                                    len(tracked_players), draw_map)
+                elif getattr(vp, "has_writer", output_video_path is not None):
+                    vp.write_frame(annotate_frame(
+                        vp, frame, all_tracked, frame_idx, len(tracked_players), bool(tracked_ball),
+                        transformer if draw_map else None))
 
             for f_idx, f, raw_detections in iter_frame_detections(
                 vp.read_frames(), detector, batch_size, max_frames=args.max_frames
@@ -458,6 +463,16 @@ def main():
                         f"[Top Yolu] {bp_sum['n_selected']} seçilen aday + {bp_sum['n_interpolated']} doldurulan | "
                         f"top satırı: {bp_sum['old_ball_rows']} -> {bp_sum['new_ball_rows']}"
                     )
+            if annot_spool is not None:
+                from modules.deferred_video import final_ball_detections, render_final_video
+
+                has_export = bool(ball_collector is not None and (csv_out_path or sql_out_path))
+                if not has_export:
+                    print("[Top Yolu] UYARI: Dışa aktarım yok; videoda top çizilmeyecek.")
+                balls = final_ball_detections(export_dir) if has_export else {}
+                print("[Video] Çıktı videosu nihai top yoluyla yazılıyor...")
+                with VideoProcessor(args.input, output_video_path, **vp_kwargs) as out_vp:
+                    render_final_video(out_vp, annot_spool, balls, transformer)
             stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
             if stitch_on and (csv_out_path or sql_out_path):
                 from modules.track_stitcher import stitch_export_dir
@@ -635,6 +650,8 @@ def main():
                 except Exception as exc:
                     print(f"[Rapor] UYARI: Etkileşimli rapor üretilemedi: {exc}")
         finally:
+            if annot_spool is not None:
+                annot_spool.close()
             if homography_log is not None:
                 homography_log.close()
             if hasattr(exporter, "close"):
