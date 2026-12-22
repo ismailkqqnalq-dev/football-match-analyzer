@@ -67,6 +67,16 @@ def test_saha_disi_cezalanir_ama_sureklilikli_aday_elenmez():
     assert len(select_ball_path(air, FPS, params=P)) >= 38
 
 
+def test_duran_nesne_yuksek_guvenli_olsa_da_secilmez():
+    # saha üzerinde 8 sn boyunca aynı yerde duran yüksek güvenli aday (penaltı noktası) + yavaş ilerleyen gerçek top
+    rows = []
+    for f in range(200):
+        rows.append(_c(f, 60.0, 20.0, conf=0.8))
+        rows.append(_c(f, 20 + 0.2 * f, 40, conf=0.4))
+    out = select_ball_path(_frame(rows), FPS, params=P)
+    assert (out["pitch_y"] == 40).mean() > 0.95
+
+
 def test_kirilma_yolu_boler_ve_dolgu_yapmaz():
     rows = [_c(f, 20 + 0.1 * f, 30) for f in range(0, 20)] + [_c(f, 20 + 0.1 * f, 30) for f in range(24, 44)]
     cands = _frame(rows)

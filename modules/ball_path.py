@@ -66,7 +66,7 @@ class BallPathParams:
     body_pen: float = 0.8         # oyuncu gövdesinin içindeki aday cezası (forma/şort)
     free_bonus: float = 0.3       # hiçbir oyuncu kutusuna girmeyen (boşta/uçan) aday bonusu
     static_pen: float = 1.5       # saha üzerinde uzun süre aynı yerde duran aday cezası (penaltı noktası, yedek top, ağdaki kutu)
-    static_run0_sec: float = 2.0  # bu süreden sonra "duran nesne" cezası artmaya başlar
+    static_run0_sec: float = 1.0  # bu süreden sonra "duran nesne" cezası artmaya başlar
     static_span_sec: float = 3.0  # ceza tavanına ulaşma süresi
     static_cell_m: float = 1.0    # "aynı yer" hücre boyutu (m)
     foot_zone_frac: float = 0.25  # kutunun alt bu oranı ayak bölgesi
@@ -217,6 +217,12 @@ def static_runs(c: pd.DataFrame, fps: float, cell_m: float, gap_sec: float = 1.0
     return run
 
 
+def static_factor(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarray:
+    """0..1: adayın "duran nesne" olma derecesi (süre `static_run0_sec`'ten sonra artar)."""
+    sr = static_runs(c, fps, p.static_cell_m)
+    return np.clip((sr - p.static_run0_sec) / max(p.static_span_sec, 1e-6), 0.0, 1.0)
+
+
 def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarray:
     """Adayın kendi başına puanı (süreklilikten bağımsız)."""
     s = 25.0 / fps
@@ -229,8 +235,7 @@ def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarra
     excess = np.nan_to_num(np.hypot(ex, ey))
     e = e - np.minimum(p.off_pen_per_m * excess, p.off_pen_cap) * s
     if p.static_pen > 0:
-        sr = static_runs(c, fps, p.static_cell_m)
-        e = e - p.static_pen * np.clip((sr - p.static_run0_sec) / max(p.static_span_sec, 1e-6), 0.0, 1.0) * s
+        e = e - p.static_pen * static_factor(c, fps, p) * s
     if "zone" in c.columns:
         zone = c["zone"].to_numpy()
         run = c["foot_run_sec"].to_numpy(dtype=float)
@@ -263,6 +268,8 @@ def select_ball_path(
     if persons is not None and len(persons):
         c = person_evidence(c, persons, fps, p)
     e_all = emission_scores(c, fps, p)
+    # Duran nesne zinciri süreklilik bonusu da kazanmasın (aksi halde sabit nesne her karede "tutarlı" sayılır)
+    cont_w = 1.0 - (static_factor(c, fps, p) if p.static_pen > 0 else 0.0)
     s = 25.0 / fps
     max_gap = max(1, int(round(p.max_gap_sec * fps)))
     brk = np.array(sorted(set(int(b) for b in break_frames)), dtype=np.int64)
@@ -309,7 +316,7 @@ def select_ball_path(
             d = np.where(both, dm, dpx)
             reach = p.r0_m + p.vmax_mps * g
             excess = np.maximum(0.0, d - reach)
-            sc = (f_val[tp][:, None] + np.where(excess == 0, p.cont_bonus * s, 0.0)
+            sc = (f_val[tp][:, None] + np.where(excess == 0, p.cont_bonus * s * cont_w[a:b][None, :], 0.0)
                   - p.excess_cost * excess - p.gap_cost * s * (dt - 1))
             ib = sc.argmax(axis=0)
             v = sc[ib, np.arange(n)] + e
