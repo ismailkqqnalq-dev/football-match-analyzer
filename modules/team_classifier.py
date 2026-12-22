@@ -234,12 +234,31 @@ class TeamClassifier:
         return fg_cs, fg_bgr
 
     # ----------------------------------------------------------------
+    @staticmethod
+    def _tone_feature(mean_lab: np.ndarray) -> np.ndarray:
+        """
+        Ortalama LAB renginden [log parlaklık, a, b] özelliği. Gölge a ve b'yi de
+        küçülttüğü için ton parlaklığa bölünür; +40 koyu piksel gürültüsünü bastırır,
+        160 orta parlaklıkta (L=120) ölçeği 1 yapar. İndeks 0 parlaklık sırasını korur.
+        """
+        lum, a, b = (float(v) for v in mean_lab)
+        scale = 160.0 / (lum + 40.0)
+        return np.array([
+            config.TEAM_CLASSIFIER_LUMA_WEIGHT * np.log((lum + 10.0) / 10.0),
+            (a - 128.0) * scale,
+            (b - 128.0) * scale,
+        ], dtype=np.float32)
+
+    # ----------------------------------------------------------------
     def extract_jersey_color(self, frame: np.ndarray, bbox: List[float]) -> Optional[np.ndarray]:
         """
-        Bir oyuncunun bounding box'ından çubuklu/parçalı formalara ve stadyum
-        gölgesine dayanıklı 60 boyutlu (float32) forma görünüm betimleyicisi çıkarır.
+        Bir oyuncunun bounding box'ından forma görünüm betimleyicisi çıkarır.
 
-        İçerik:
+        `TEAM_CLASSIFIER_TONE_FEATURE` açıkken: ön planın ortalama rengi
+        (3 boyut, bkz. `_tone_feature`). Histogram, nötr renkleri (beyaz/gri) tam kutu sınırında
+        böldüğü için beyaz forma açık maviyle karışıyordu.
+
+        Kapalıyken 60 boyutlu (float32) eski betimleyici:
           - [0..3]: Gölge ölçekli ortalama parlaklık L (indeks 0 -> Team A/B sırası),
                     ortalama normalize r, g ve parlaklık yayılımı
           - [4..39]: 6x6 2B normalize RGB (r, g) kromatik histogram (parçalı/çubuklu + gölgeye dayanıklı)
@@ -274,6 +293,10 @@ class TeamClassifier:
         pixels_lab = jersey_crop_lab.reshape(-1, 3).astype(np.float32)
         pixels_cs = pixels_lab if self.color_space.upper() == "LAB" else pixels_bgr
 
+        if config.TEAM_CLASSIFIER_TONE_FEATURE:
+            if float(np.linalg.norm(pixels_lab.std(axis=0))) < config.TEAM_CLASSIFIER_MIN_CROP_CONTRAST:
+                return None  # boş kutu: yalnız çim, renk kümelerini bozar
+
         _, fg_bgr = self._separate_jersey_foreground(pixels_cs, pixels_bgr, 30, 30)
         # Ayrılmış ön plan pikselleri için karşılık gelen LAB değerlerini hesapla
         if len(fg_bgr) == len(pixels_bgr):
@@ -283,6 +306,9 @@ class TeamClassifier:
                 np.clip(fg_bgr, 0, 255).astype(np.uint8).reshape(-1, 1, 3),
                 cv2.COLOR_BGR2LAB,
             ).reshape(-1, 3).astype(np.float32)
+
+        if config.TEAM_CLASSIFIER_TONE_FEATURE and len(fg_lab):
+            return self._tone_feature(fg_lab.mean(axis=0))
 
         n_fg = float(len(fg_bgr))
         if n_fg <= 0:
