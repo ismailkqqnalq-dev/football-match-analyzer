@@ -14,6 +14,7 @@ Güvenlik Katmanları:
 """
 
 from contextlib import asynccontextmanager
+import html
 import inspect
 import os
 import queue
@@ -30,7 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -72,6 +73,15 @@ _ALLOWED_ML_ARTIFACTS = {
     "ml_pass_predictions.csv",
 }
 _STOP_SENTINEL = object()
+_INDEX_HTML = Path(__file__).resolve().parent / "static" / "index.html"
+_LOOPBACK_CLIENTS = {"127.0.0.1", "::1"}
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+_UI_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    # media-src blob: rapor bu sayfadan blob olarak açılır, CSP'yi miras alır ve yerel maç videosunu oynatır
+    "connect-src 'self'; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 
 
 def _is_allowed_artifact_name(artifact_name: str) -> bool:
@@ -431,6 +441,7 @@ def create_app(
     max_workers: Optional[int] = None,
     job_executor: Optional[Callable[..., None]] = None,
     job_ttl_seconds: Optional[float] = None,
+    local_ui: Optional[bool] = None,
 ) -> FastAPI:
     """Güvenlik sertleştirmeli FastAPI uygulamasını yapılandırır ve döndürür."""
     resolved_jobs_dir = Path(jobs_dir if jobs_dir is not None else config.API_JOBS_DIR).resolve()
@@ -442,6 +453,11 @@ def create_app(
         jwt_secret
         if jwt_secret is not None
         else (os.environ.get("FOOTBALL_JWT_SECRET") or secrets.token_urlsafe(32))
+    )
+    ui_enabled = (
+        bool(local_ui)
+        if local_ui is not None
+        else os.environ.get("FOOTBALL_LOCAL_UI", "").strip().lower() in {"1", "true", "yes"}
     )
     resolved_ttl = int(jwt_ttl_seconds if jwt_ttl_seconds is not None else config.API_JWT_TTL_SECONDS)
     upload_limit_mb = float(
@@ -512,7 +528,10 @@ def create_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        is_ui_page = ui_enabled and request.url.path == "/"
+        response.headers["Content-Security-Policy"] = (
+            _UI_CSP if is_ui_page else "default-src 'none'; frame-ancestors 'none'"
+        )
         response.headers["Cache-Control"] = "no-store"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         return response
@@ -575,6 +594,28 @@ def create_app(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if ui_enabled:
+
+        @api_app.get("/", include_in_schema=False)
+        def local_ui_page(request: Request) -> HTMLResponse:
+            """Yerel arayüz sayfası; API anahtarı yalnızca loopback istemciye gömülür."""
+            page = _INDEX_HTML.read_text(encoding="utf-8")
+            raw_host = (request.headers.get("host") or "").lower()
+            host_header = raw_host.rsplit("]", 1)[0] + "]" if raw_host.startswith("[") else raw_host.split(":")[0]
+            is_loopback = (
+                bool(configured_api_key)
+                and request.client is not None
+                and request.client.host in _LOOPBACK_CLIENTS
+                and host_header in _LOOPBACK_HOSTS
+                and "x-forwarded-for" not in request.headers
+            )
+            meta = (
+                f'<meta name="api-key" content="{html.escape(configured_api_key, quote=True)}">'
+                if is_loopback
+                else ""
+            )
+            return HTMLResponse(page.replace("<!--API_KEY_META-->", meta), headers={"Cache-Control": "no-store"})
+
     @api_app.get("/api/v1/health")
     def health(_rl: None = Depends(_enforce_general_rate_limit)) -> Dict[str, Any]:
         return {
@@ -617,11 +658,11 @@ def create_app(
         _upl_rl: None = Depends(_enforce_upload_rate_limit),
         _sub: str = Depends(_require_auth),
         file: UploadFile = File(...),
-        tracker: str = Form("deepsort"),
+        tracker: Optional[str] = Form(None),
         flush_interval: int = Form(2500),
         frame_step: int = Form(1),
     ) -> Dict[str, Any]:
-        norm_tracker = str(tracker).strip().lower()
+        norm_tracker = str(tracker if tracker else config.TRACKER_TYPE).strip().lower()
         if norm_tracker not in _ALLOWED_TRACKERS:
             raise HTTPException(
                 status_code=400,

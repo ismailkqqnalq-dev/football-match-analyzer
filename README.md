@@ -285,6 +285,13 @@ venv-tv\Scripts\python utils\tv_pass_analysis.py mac.mp4 --weights top_modeli.pt
 ```
 Top modeli ağırlığı repoda yoktur. Model yalnızca telifsiz veriyle eğitilir: çekenin kendi CC BY çekimi.
 
+## Terminalsiz kullanım
+Antrenör/analist için komut satırı gerekmez: repo kökündeki **`SahaLens.bat`** dosyasına çift tıklayın (Python ve `pip install -r requirements.txt` bir kez kurulu olmalı).
+1. Tarayıcıda yerel sayfa açılır; videoyu sürükleyip bırakın, hızı seçin ("Normal" / "Hızlı") ve **Analizi Başlat**'a basın.
+2. İlerleme çubuğunu izleyin; bitince **Raporu Aç** ve diğer çıktıları indirin.
+3. Kapatmak için siyah pencerede Ctrl+C'ye basın. Sunucu yalnızca bu bilgisayardan (`127.0.0.1`) erişilebilir; erişim anahtarı her açılışta rastgele üretilir ve adres çubuğunda görünmez.
+Elle başlatmak için: `python utils/start_ui.py` (`--no-browser` tarayıcıyı açmaz).
+
 ## Testler
 Otomatik birim, güvenlik ve uçtan uca (E2E) testlerini çalıştırmak için:
 ```powershell

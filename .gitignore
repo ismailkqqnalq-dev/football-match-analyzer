@@ -229,6 +229,7 @@ football-players-detection-*/
 *.engine
 
 # Analiz calistirma ciktilari (tracking_data.csv ve tracking_data.db takipte kalir)
+data/jobs/
 data/exports/heatmaps/
 data/exports/ml_reports/
 data/exports/match_analytics_summary.json
