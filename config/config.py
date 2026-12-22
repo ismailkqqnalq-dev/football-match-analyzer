@@ -230,6 +230,17 @@ BALL_INTERPOLATE_MAX_GAP = 15
 BALL_OFF_PITCH_REJECT_MARGIN_M = 1.5
 
 # ------------------------------------------------------------------
+# TOP YOLU SEÇİMİ (modules/ball_path.py) -- çok adaylı küresel yol; kare başına tek "en parlak" top yerine
+# ------------------------------------------------------------------
+# Kapalıyken (False) çıktı eski tek-aday BallTracker ile bayt bayt aynıdır. CLI: --ball-path / --no-ball-path
+BALL_PATH_ENABLED = False
+BALL_PATH_CONF = 0.02          # aday güven eşiği (oyuncu eşiği 0.3'te kalır)
+BALL_PATH_MAX_CANDS = 8        # kare başına tutulan en çok aday
+BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) geçiş; 0 = kapalı
+BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
+# Yol ağırlıkları (BallPathParams alanlarının BALL_PATH_<AD> karşılıkları; yoksa dataclass varsayılanı geçerli)
+
+# ------------------------------------------------------------------
 # TAKIM SINIFLANDIRMA (K-MEANS) AYARLARI
 # ------------------------------------------------------------------
 # Bazı görüntülerde (amatör maç, antrenman klibi, drone/stok footage, hakemin
