@@ -150,7 +150,7 @@ def _browser():
 def test_tarayicida_ekranlar_hatasiz_cizilir(tmp_path):
     """Gerçek tarayıcı motorunda (headless, --dump-dom) betik uç fixture'larda da sonuna kadar çalışır."""
     cases = [(make_formation(), make_zones(), 2, "Takım B için yeterli veri yok"),
-             (make_formation(low=True, evil=True), make_zones(evil=True, zeros=True), 2, "Düşük güven"),
+             (make_formation(low=True, evil=True), make_zones(evil=True, zeros=True), 2, ">Net değil<"),
              (None, None, 0, "Bu koşu için diziliş verisi yok")]
     for i, (f, z, n_team, text) in enumerate(cases):
         run = make_run(tmp_path, f, z, name=f"r{i}")
