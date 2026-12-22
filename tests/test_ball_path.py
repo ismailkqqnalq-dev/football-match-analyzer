@@ -199,3 +199,25 @@ def test_dedektor_aday_modu_oyuncu_listesini_degistirmez(monkeypatch):
     assert low._predict_conf == 0.02 and ref._predict_conf == 0.3
     # aday listesi: yakın çift birleşir (0.9 kalır), uzak düşük güvenli aday tutulur
     assert [round(c["confidence"], 2) for c in new.ball_candidates] == [0.9, 0.1]
+
+
+def test_hires_pass_disables_itself_on_oom():
+    import torch
+    from modules.detector import ObjectDetector, _FrameDetections
+
+    class _Model:
+        def predict(self, **kw):
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+
+    det = ObjectDetector.__new__(ObjectDetector)
+    det.model, det.device, det.half, det.iou_threshold = _Model(), "cuda", False, 0.5
+    det.target_class_ids = {0: "ball", 2: "player"}
+    det.enable_ball_candidates(0.02, 8, hi_imgsz=1600, hi_stride=1)
+    assert det.wants_ball_hires is True
+    frames = [_FrameDetections([{"class_name": "player"}])]
+    det.add_hires_ball_candidates([0], [np.zeros((4, 4, 3), np.uint8)], frames)
+    assert det.wants_ball_hires is False
+    assert len(frames[0]) == 1
+    det.device = "cpu"
+    det.enable_ball_candidates(0.02, 8, hi_imgsz=1600)
+    assert det.wants_ball_hires is False

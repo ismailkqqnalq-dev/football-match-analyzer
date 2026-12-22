@@ -281,7 +281,7 @@ def main():
         )
 
     ball_path_on = config.BALL_PATH_ENABLED if args.ball_path is None else args.ball_path
-    ball_path_on = bool(ball_path_on and (enable_csv or enable_sql))
+    ball_path_on = bool(ball_path_on and (enable_csv or enable_sql) and hasattr(detector, "enable_ball_candidates"))
     ball_collector = None
 
     vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}

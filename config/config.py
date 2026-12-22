@@ -232,8 +232,10 @@ BALL_OFF_PITCH_REJECT_MARGIN_M = 1.5
 # ------------------------------------------------------------------
 # TOP YOLU SEÇİMİ (modules/ball_path.py) -- çok adaylı küresel yol; kare başına tek "en parlak" top yerine
 # ------------------------------------------------------------------
-# Kapalıyken (False) çıktı eski tek-aday BallTracker ile bayt bayt aynıdır. CLI: --ball-path / --no-ball-path
-BALL_PATH_ENABLED = False
+# 2026-12-22 (10 dk taktik klip, aynı makinede kapalı -> açık): pas F1 0,65/0,65 -> 0,70/0,76, top kaybı 0,20/0,40 -> 0,44/0,44,
+# 5 m'den uzun top ışınlanması 776 -> 8, süre +%8. Kapalıyken eski tek-aday BallTracker çıktısı aynen korunur.
+# CLI: --ball-path / --no-ball-path
+BALL_PATH_ENABLED = True
 BALL_PATH_CONF = 0.02          # aday güven eşiği (oyuncu eşiği 0.3'te kalır)
 BALL_PATH_MAX_CANDS = 8        # kare başına tutulan en çok aday
 BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) geçiş; 0 = kapalı

@@ -150,7 +150,8 @@ class ObjectDetector:
         self._ball_cand_max = max(1, int(max_cands))
         self._ball_hi_imgsz = int(hi_imgsz)
         self._ball_hi_stride = max(1, int(hi_stride))
-        self.wants_ball_hires = self._ball_hi_imgsz > 0
+        # Ekran kartı yoksa 1600 px ikinci geçiş çok yavaş kalır; yalnız ilk geçişin adayları kullanılır
+        self.wants_ball_hires = self._ball_hi_imgsz > 0 and str(self.device) != "cpu"
 
     @property
     def _predict_conf(self) -> float:
@@ -184,12 +185,18 @@ class ObjectDetector:
         ids = self._ball_class_ids()
         if not sel or not ids or self._ball_hi_imgsz <= 0:
             return
-        with torch.inference_mode():
-            results = self.model.predict(
-                source=[frames[k] for k in sel], conf=self._ball_cand_conf, iou=self.iou_threshold,
-                device=self.device, imgsz=self._ball_hi_imgsz, half=self.half, batch=len(sel),
-                classes=ids, verbose=False,
-            )
+        try:
+            with torch.inference_mode():
+                results = self.model.predict(
+                    source=[frames[k] for k in sel], conf=self._ball_cand_conf, iou=self.iou_threshold,
+                    device=self.device, imgsz=self._ball_hi_imgsz, half=self.half, batch=len(sel),
+                    classes=ids, verbose=False,
+                )
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            self.wants_ball_hires = False
+            print("[Top Yolu] UYARI: Ekran kartı belleği yetmedi; yüksek çözünürlüklü top geçişi kapatıldı.")
+            return
         for k, result in zip(sel, results):
             extra = self._parse_result(result, split_balls=False)
             merged = list(getattr(detections[k], "ball_candidates", []))
