@@ -776,6 +776,7 @@
         Kalıcı kaydetmek için <code>manual_events.csv</code> dosyasını indirip çıktı klasörüne koyun ve
         <code>python utils/build_report.py --run-dir &lt;klasör&gt;</code> çalıştırın.
       </p>
+      <div id="manual-events-warnings" role="alert" style="display:none; font-size:0.8rem; margin:8px 0; padding:8px 12px; border-radius:8px; border:1px solid rgba(234,179,8,0.45); background:rgba(234,179,8,0.12);"></div>
       <form id="manual-event-form">
         <div class="form-grid">
           <div class="field">
@@ -842,6 +843,13 @@
   const PITCH_W = (DATA.meta && DATA.meta.pitch_width_m) || 68;
   const TEAM_NAMES = DATA.team_labels || { "Team A": "Takım A", "Team B": "Takım B" };
   const PLAYER_NAMES = DATA.player_names || {};
+
+  // innerHTML'e giren her veri kaynaklı metin bu fonksiyondan geçer (XSS koruması)
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
 
   function playerLabel(tid) {
     if (!tid) return "-";
@@ -1087,7 +1095,7 @@
       ["Havada / Süre", ev.duration_sec !== null && ev.duration_sec !== undefined ? ev.duration_sec + " sn" : "-"],
     ];
     box.innerHTML = rows.map(function (r) {
-      return '<div class="kv-row"><span>' + r[0] + '</span><strong>' + r[1] + '</strong></div>';
+      return '<div class="kv-row"><span>' + esc(r[0]) + '</span><strong>' + esc(r[1]) + '</strong></div>';
     }).join("") +
       '<div class="inspector-actions">' +
       '<button type="button" class="btn-primary btn-sm" id="btn-watch-pass">▶ Videoda İzle (-5 sn)</button>' +
@@ -1246,7 +1254,7 @@
       ["Karşı Pres", ev.is_counterpress ? "Evet (≤ 5 sn)" : "Hayır"],
     ];
     box.innerHTML = rows.map(function (r) {
-      return '<div class="kv-row"><span>' + r[0] + '</span><strong>' + r[1] + '</strong></div>';
+      return '<div class="kv-row"><span>' + esc(r[0]) + '</span><strong>' + esc(r[1]) + '</strong></div>';
     }).join("") +
       '<div class="inspector-actions">' +
       '<button type="button" class="btn-primary btn-sm" id="btn-watch-press">▶ Videoda İzle (-5 sn)</button>' +
@@ -1349,8 +1357,8 @@
   const pPlayersBody = document.getElementById("press-players-body");
   (pressingData.player_pressures || []).slice(0, 12).forEach(function (pl) {
     const tr = document.createElement("tr");
-    tr.innerHTML = "<td>" + playerLabel(pl.track_id) + "</td><td>" + (TEAM_NAMES[pl.team] || pl.team) +
-      "</td><td>" + pl.pressures + "</td><td>" + pl.pressures_won + "</td>";
+    tr.innerHTML = "<td>" + esc(playerLabel(pl.track_id)) + "</td><td>" + esc(TEAM_NAMES[pl.team] || pl.team) +
+      "</td><td>" + esc(pl.pressures) + "</td><td>" + esc(pl.pressures_won) + "</td>";
     pPlayersBody.appendChild(tr);
   });
   renderPressing();
@@ -1484,7 +1492,7 @@
         const pctTxt = isValidVal(st.win_pct) ? ("%" + Number(st.win_pct).toFixed(1)) : '<span class="na-txt">veri yok</span>';
         const tr = document.createElement("tr");
         tr.innerHTML =
-          "<td><strong>" + (TEAM_NAMES[tkey] || tkey) + "</strong></td>" +
+          "<td><strong>" + esc(TEAM_NAMES[tkey] || tkey) + "</strong></td>" +
           "<td>" + fmtMetric(st.duels, "", 0) + "</td>" +
           "<td>" + fmtMetric(st.duels_won, "", 0) + "</td>" +
           "<td>" + pctTxt + "</td>";
@@ -1565,9 +1573,9 @@
           const dec = (t.accurate || 0) + (t.inaccurate || 0);
           const rate = dec > 0 ? ("%" + Math.round(100 * t.accurate / dec) + " (" + dec + " pasta)") : '<span class="na-txt">karar yok</span>';
           const sw = /^#[0-9a-fA-F]{6}$/.test(t.color_hex || "")
-            ? '<span style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:middle;border:1px solid #888;background:' + t.color_hex + '"></span>' : "";
+            ? '<span style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:middle;border:1px solid #888;background:' + esc(t.color_hex) + '"></span>' : "";
           const tr = document.createElement("tr");
-          tr.innerHTML = "<td>" + sw + String(t.name || "").replace(/[<>&"]/g, "") + "</td><td>" + t.passes + "</td><td>" + t.accurate + "</td><td>" + t.inaccurate + "</td><td>" + rate + "</td>";
+          tr.innerHTML = "<td>" + sw + esc(t.name) + "</td><td>" + esc(t.passes) + "</td><td>" + esc(t.accurate) + "</td><td>" + esc(t.inaccurate) + "</td><td>" + rate + "</td>";
           tb.appendChild(tr);
         });
         document.getElementById("summary-tvpass-teams-extra").textContent =
@@ -1605,6 +1613,25 @@
   mLabels.forEach(function (pair) { mLabelMap[pair[0]] = pair[1]; });
   const manualEventsList = ((DATA.manual_events && DATA.manual_events.events) || []).slice();
 
+  function renderManualWarnings() {
+    const box = document.getElementById("manual-events-warnings");
+    if (!box) return;
+    const ws = (DATA.manual_events && DATA.manual_events.warnings) || [];
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!ws.length) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    const head = document.createElement("strong");
+    head.textContent = "Elle olay dosyasında " + ws.length + " satır atlandı:";
+    box.appendChild(head);
+    const ul = document.createElement("ul");
+    ws.forEach(function (w) {
+      const li = document.createElement("li");
+      li.textContent = String(w);
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }
+
   function renderManualEvents() {
     const sumMap = {};
     manualEventsList.forEach(function (ev) {
@@ -1640,11 +1667,11 @@
       const tr = document.createElement("tr");
       const who = ev.player_name ? (ev.player_name + (ev.track_id ? " (#" + ev.track_id + ")" : "")) : (ev.track_id ? "İz #" + ev.track_id : "-");
       tr.innerHTML =
-        "<td>" + fmtTime(ev.time_sec) + " (" + ev.time_sec + "s)</td>" +
-        "<td>" + (mLabelMap[ev.event_type] || ev.event_type) + "</td>" +
-        "<td>" + (TEAM_NAMES[ev.team] || ev.team) + "</td>" +
-        "<td>" + who + "</td>" +
-        "<td>" + (ev.note || "-") + "</td>" +
+        "<td>" + esc(fmtTime(ev.time_sec)) + " (" + esc(ev.time_sec) + "s)</td>" +
+        "<td>" + esc(mLabelMap[ev.event_type] || ev.event_type) + "</td>" +
+        "<td>" + esc(TEAM_NAMES[ev.team] || ev.team) + "</td>" +
+        "<td>" + esc(who) + "</td>" +
+        "<td>" + esc(ev.note || "-") + "</td>" +
         '<td><button type="button" class="pill-btn danger" data-del-idx="' + idx + '">Sil</button></td>';
       tbody.appendChild(tr);
     });
@@ -1675,7 +1702,8 @@
   });
 
   function csvCell(v) {
-    const s = String(v === null || v === undefined ? "" : v);
+    let s = String(v === null || v === undefined ? "" : v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;  // CSV formül enjeksiyonu koruması
     if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
@@ -1703,6 +1731,7 @@
     URL.revokeObjectURL(url);
   });
 
+  renderManualWarnings();
   renderManualEvents();
 
   // =========================================================================
@@ -1800,9 +1829,9 @@
       const tr = document.createElement("tr");
       tr.innerHTML =
         "<td>" + (idx + 1) + "</td>" +
-        "<td>" + fmtTime(t) + "</td>" +
-        "<td>" + tm + "</td>" +
-        "<td>" + item.label + "</td>" +
+        "<td>" + esc(fmtTime(t)) + "</td>" +
+        "<td>" + esc(tm) + "</td>" +
+        "<td>" + esc(item.label) + "</td>" +
         '<td><button type="button" class="pill-btn active" data-pl-play="' + idx + '">▶ İzle</button> ' +
         '<button type="button" class="pill-btn danger" data-pl-del="' + idx + '">Sil</button></td>';
       tb.appendChild(tr);

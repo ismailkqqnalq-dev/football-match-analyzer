@@ -387,8 +387,8 @@ def build_match_report(
 
     payload = build_report_payload(run_dir, tv_dir=tv_dir)
     json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    # </script> vb. kapatma dizilerini güvenli kaçışa al
-    safe_json = json_str.replace("</", "<\\/")
+    # '<' karakterini JSON içinde \u003c yap: </script> ve <!--<script> dizileri HTML ayrıştırıcısını bozamaz
+    safe_json = json_str.replace("<", "\\u003c")
 
     placeholder = "__MATCH_REPORT_DATA_JSON__"
     if placeholder not in template_html:

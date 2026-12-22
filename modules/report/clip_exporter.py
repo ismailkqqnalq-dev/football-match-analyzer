@@ -43,36 +43,58 @@ def resolve_event_window_sec(
 ) -> Tuple[Optional[float], Optional[float]]:
     """Olay kaydından (başlangıç_sn, bitiş_sn) ikilisini çıkarır."""
     fps_safe = float(fps) if fps and fps > 0 else 25.0
-    t_start = event.get("start_time_sec")
-    if t_start is None:
-        t_start = event.get("time_sec")
-    if t_start is None and event.get("start_frame") is not None:
-        t_start = float(event["start_frame"]) / fps_safe
-    if t_start is None and event.get("frame_idx") is not None:
-        t_start = float(event["frame_idx"]) / fps_safe
 
-    if t_start is None:
-        return None, None
-    try:
-        ts = float(t_start)
-    except (TypeError, ValueError):
-        return None, None
-    if not math.isfinite(ts):
+    def _num(value: Any) -> Optional[float]:
+        try:
+            out = float(value)
+        except (TypeError, ValueError):
+            return None
+        return out if math.isfinite(out) else None
+
+    ts = _num(event.get("start_time_sec"))
+    if ts is None:
+        ts = _num(event.get("time_sec"))
+    if ts is None:
+        sf = _num(event.get("start_frame"))
+        if sf is not None:
+            ts = sf / fps_safe
+    if ts is None:
+        fi = _num(event.get("frame_idx"))
+        if fi is not None:
+            ts = fi / fps_safe
+    if ts is None:
         return None, None
 
-    t_end = event.get("end_time_sec")
-    if t_end is None and event.get("end_frame") is not None:
-        t_end = float(event["end_frame"]) / fps_safe
-    if t_end is None:
-        dur = event.get("duration_sec")
-        t_end = ts + (float(dur) if dur is not None else 0.0)
-    try:
-        te = float(t_end)
-    except (TypeError, ValueError):
-        te = ts
-    if not math.isfinite(te) or te < ts:
+    te = _num(event.get("end_time_sec"))
+    if te is None:
+        ef = _num(event.get("end_frame"))
+        if ef is not None:
+            te = ef / fps_safe
+    if te is None:
+        dur = _num(event.get("duration_sec"))
+        te = ts + (dur if dur is not None else 0.0)
+    if te < ts:
         te = ts
     return ts, te
+
+
+def _clip_frame_range(
+    ts: float,
+    te: float,
+    pre: float,
+    post: float,
+    fps: float,
+    total_frames: int,
+) -> Optional[Tuple[int, int]]:
+    """(başlangıç_kare, bitiş_kare) döndürür; pencere videonun tamamen dışındaysa None."""
+    start_f = max(0, int(round((ts - pre) * fps)))
+    end_f = int(round((te + post) * fps))
+    if total_frames > 0:
+        if start_f >= total_frames:
+            return None
+        end_f = min(total_frames - 1, end_f)
+    end_f = max(start_f, end_f)
+    return start_f, end_f
 
 
 def format_event_banner(
@@ -199,11 +221,17 @@ def extract_event_clip(
         if ts is None or te is None:
             raise ValueError("Olay kaydında zaman/kare bilgisi bulunamadı.")
 
-        start_f = max(0, int(round((ts - pre) * fps)))
-        end_f = int(round((te + post) * fps))
-        if total_frames > 0:
-            end_f = min(total_frames - 1, end_f)
-        end_f = max(start_f, end_f)
+        rng = _clip_frame_range(ts, te, pre, post, fps, total_frames)
+        if rng is None:
+            return {
+                "output_path": None,
+                "skipped": True,
+                "warning": f"Olay video süresinin dışında ({ts:.1f} sn); klip üretilmedi.",
+                "frames_written": 0,
+                "duration_sec": 0.0,
+                "fps": round(fps, 2),
+            }
+        start_f, end_f = rng
 
         parent = os.path.dirname(os.path.abspath(output_path))
         if parent:
@@ -218,6 +246,18 @@ def extract_event_clip(
             written = _write_frame_range(cap, writer, start_f, end_f, banner_text=banner_txt)
         finally:
             writer.release()
+
+        if written <= 0:
+            if os.path.isfile(output_path):
+                os.remove(output_path)
+            return {
+                "output_path": None,
+                "skipped": True,
+                "warning": f"Olay için hiç kare okunamadı ({ts:.1f} sn); klip üretilmedi.",
+                "frames_written": 0,
+                "duration_sec": 0.0,
+                "fps": round(fps, 2),
+            }
 
         return {
             "output_path": output_path,
@@ -251,10 +291,16 @@ def export_playlist_video(
     cap, fps, width, height, total_frames = _open_video_meta(video_path)
     try:
         items: List[Tuple[float, float, Dict[str, Any]]] = []
-        for ev in events:
+        warnings_list: List[str] = []
+        for pos, ev in enumerate(events, start=1):
             ts, te = resolve_event_window_sec(ev, fps=fps)
-            if ts is not None and te is not None:
-                items.append((ts, te, ev))
+            if ts is None or te is None:
+                warnings_list.append(f"Olay #{pos} atlandı: geçersiz zaman bilgisi.")
+                continue
+            if _clip_frame_range(ts, te, pre, post, fps, total_frames) is None:
+                warnings_list.append(f"Olay #{pos} atlandı: video süresinin dışında ({ts:.1f} sn).")
+                continue
+            items.append((ts, te, ev))
         if not items:
             raise ValueError("Geçerli zaman bilgisine sahip olay bulunamadı.")
         if not preserve_order:
@@ -274,11 +320,7 @@ def export_playlist_video(
         try:
             n_total = len(items)
             for idx, (ts, te, ev) in enumerate(items, start=1):
-                start_f = max(0, int(round((ts - pre) * fps)))
-                end_f = int(round((te + post) * fps))
-                if total_frames > 0:
-                    end_f = min(total_frames - 1, end_f)
-                end_f = max(start_f, end_f)
+                start_f, end_f = _clip_frame_range(ts, te, pre, post, fps, total_frames)  # type: ignore[misc]
 
                 banner_txt = (
                     format_event_banner(ev, index=idx, total=n_total, fps=fps)
@@ -286,9 +328,12 @@ def export_playlist_video(
                     else None
                 )
                 written = _write_frame_range(cap, writer, start_f, end_f, banner_text=banner_txt)
+                if written <= 0:
+                    warnings_list.append(f"Olay #{idx} atlandı: hiç kare okunamadı ({ts:.1f} sn).")
+                    continue
                 total_written += written
                 clips_meta.append({
-                    "index": idx,
+                    "index": len(clips_meta) + 1,
                     "start_sec": round(start_f / fps, 2),
                     "end_sec": round((start_f + max(0, written - 1)) / fps, 2),
                     "frames_written": written,
@@ -297,8 +342,14 @@ def export_playlist_video(
         finally:
             writer.release()
 
+        if not clips_meta:
+            if os.path.isfile(output_path):
+                os.remove(output_path)
+            raise ValueError("Videoda yazılabilir kare içeren olay bulunamadı: " + "; ".join(warnings_list))
+
         return {
             "output_path": output_path,
+            "warnings": warnings_list,
             "clip_count": len(clips_meta),
             "total_frames": total_written,
             "duration_sec": round(total_written / fps, 2),
