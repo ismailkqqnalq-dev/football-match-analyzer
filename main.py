@@ -146,6 +146,10 @@ def parse_args(argv=None):
         help="RF-DETR önceden hesaplanmış 19-nokta saha JSON dosyası yolu (--pitch-keypoint-source rfdetr_json için)"
     )
     parser.add_argument(
+        "--track-stitch", action=argparse.BooleanOptionalAction, default=None,
+        help="Kopan oyuncu izlerini sonradan birleştir (varsayılan: config.TRACK_STITCH_ENABLED)"
+    )
+    parser.add_argument(
         "--no-homography-log", action="store_true",
         help="Kare bazında kalibrasyon kaydını (homography_log.csv) yazmayı atla"
     )
@@ -420,6 +424,18 @@ def main():
             exporter.postprocess(team_map=team_classifier.get_team_map())
             csv_out_path = exporter.export_to_csv() if enable_csv else None
             sql_out_path = exporter.export_to_sql() if enable_sql else None
+            stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
+            if stitch_on and (csv_out_path or sql_out_path):
+                from modules.track_stitcher import stitch_export_dir
+
+                stitch_sum = stitch_export_dir(export_dir)
+                if stitch_sum:
+                    print(
+                        f"[İz Birleştirme] {stitch_sum['n_links']} bağ | iz: "
+                        f"{stitch_sum['before']['tracks']} -> {stitch_sum['after']['tracks']} | "
+                        f"ortanca ömür: {stitch_sum['before']['median_life_sec']} -> "
+                        f"{stitch_sum['after']['median_life_sec']} sn"
+                    )
             exporter.export_distance_summary()
 
             if homography_log is not None:
