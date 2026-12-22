@@ -32,6 +32,15 @@ from modules.security import validate_model_weight_path
 _REAL_YOLO_MODULE = YOLO.__module__
 
 
+class _FrameDetections(list):
+    """Tespit listesi + (yalnız top yolu seçimi açıkken) düşük güvenli top adayları.
+
+    Liste davranışı değişmez; `ball_candidates` ek bilgidir (bkz. modules/ball_path.py).
+    """
+
+    ball_candidates: List[Dict] = []
+
+
 class ObjectDetector:
     """
     YOLOv8 tabanlı nesne tespit sınıfı.
@@ -118,11 +127,81 @@ class ObjectDetector:
         # yerelden okur hem de yoksa otomatik indirir.
         self.model = YOLO(model_load_arg)
 
+        # Top yolu seçimi için aday toplama (enable_ball_candidates ile açılır; kapalıyken davranış eskisi gibi)
+        self._ball_cand_conf: Optional[float] = None
+        self._ball_cand_max = 8
+        self._ball_hi_imgsz = 0
+        self._ball_hi_stride = 1
+        self.wants_ball_hires = False
+
         raw_targets = target_class_ids if target_class_ids is not None else config.TARGET_CLASS_IDS
         self.target_class_ids = {int(k): str(v) for k, v in raw_targets.items()}
         self._validate_model_names()
 
         print("[ObjectDetector] Model başarıyla yüklendi.")
+
+    # ----------------------------------------------------------------
+    def enable_ball_candidates(self, conf: float, max_cands: int, hi_imgsz: int = 0, hi_stride: int = 1) -> None:
+        """Kare başına düşük güvenli top adaylarını da toplar (oyuncu eşiği ve sonuçları değişmez).
+
+        conf: aday eşiği; hi_imgsz > 0 ise her `hi_stride` karede top için ikinci, yüksek çözünürlüklü geçiş.
+        """
+        self._ball_cand_conf = float(conf)
+        self._ball_cand_max = max(1, int(max_cands))
+        self._ball_hi_imgsz = int(hi_imgsz)
+        self._ball_hi_stride = max(1, int(hi_stride))
+        # Ekran kartı yoksa 1600 px ikinci geçiş çok yavaş kalır; yalnız ilk geçişin adayları kullanılır
+        self.wants_ball_hires = self._ball_hi_imgsz > 0 and str(self.device) != "cpu"
+
+    @property
+    def _predict_conf(self) -> float:
+        """Modele verilen eşik: aday toplama açıksa düşük (oyuncular sonradan eski eşikle süzülür)."""
+        if self._ball_cand_conf is None:
+            return self.confidence_threshold
+        return min(self.confidence_threshold, self._ball_cand_conf)
+
+    def _ball_class_ids(self) -> List[int]:
+        return [i for i, n in self.target_class_ids.items() if n == config.BALL_CLASS_NAME]
+
+    @staticmethod
+    def _merge_ball_candidates(cands: List[Dict], max_n: int) -> List[Dict]:
+        """Yakın (aynı topun iki çözünürlükteki kutusu) adayları birleştirir, güvene göre en çok max_n tutar."""
+        kept: List[Dict] = []
+        for c in sorted(cands, key=lambda d: -d["confidence"]):
+            x1, y1, x2, y2 = c["bbox"]
+            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            tol = max(6.0, 0.75 * max(x2 - x1, y2 - y1))
+            if any(np.hypot(cx - (k["bbox"][0] + k["bbox"][2]) / 2.0,
+                            cy - (k["bbox"][1] + k["bbox"][3]) / 2.0) < tol for k in kept):
+                continue
+            kept.append(c)
+            if len(kept) >= max_n:
+                break
+        return kept
+
+    def add_hires_ball_candidates(self, frame_indices: List[int], frames: List[np.ndarray], detections: List[List[Dict]]) -> None:
+        """`hi_stride`'a denk gelen karelerde top için yüksek çözünürlüklü ikinci geçiş yapıp adaylara ekler."""
+        sel = [k for k, f_idx in enumerate(frame_indices) if f_idx % self._ball_hi_stride == 0]
+        ids = self._ball_class_ids()
+        if not sel or not ids or self._ball_hi_imgsz <= 0:
+            return
+        try:
+            with torch.inference_mode():
+                results = self.model.predict(
+                    source=[frames[k] for k in sel], conf=self._ball_cand_conf, iou=self.iou_threshold,
+                    device=self.device, imgsz=self._ball_hi_imgsz, half=self.half, batch=len(sel),
+                    classes=ids, verbose=False,
+                )
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            self.wants_ball_hires = False
+            print("[Top Yolu] UYARI: Ekran kartı belleği yetmedi; yüksek çözünürlüklü top geçişi kapatıldı.")
+            return
+        for k, result in zip(sel, results):
+            extra = self._parse_result(result, split_balls=False)
+            merged = list(getattr(detections[k], "ball_candidates", []))
+            merged += [d for d in extra if d["class_name"] == config.BALL_CLASS_NAME]
+            detections[k].ball_candidates = self._merge_ball_candidates(merged, self._ball_cand_max)
 
     # ----------------------------------------------------------------
     def _validate_model_names(self) -> None:
@@ -170,16 +249,21 @@ class ObjectDetector:
             )
 
     # ----------------------------------------------------------------
-    def _parse_result(self, result) -> List[Dict]:
-        """Tek bir YOLO tahmin sonucunu standart tespit sözlüğü listesine dönüştürür."""
+    def _parse_result(self, result, split_balls: bool = True) -> List[Dict]:
+        """Tek bir YOLO tahmin sonucunu standart tespit sözlüğü listesine dönüştürür.
+
+        Aday toplama açıksa (split_balls) eşik altındaki toplar listeye girmez, `ball_candidates`a gider.
+        """
+        split = split_balls and self._ball_cand_conf is not None
+        empty = _FrameDetections() if split else []
         if result is None or getattr(result, "boxes", None) is None:
-            return []
+            return empty
 
         boxes = result.boxes
         if len(boxes) == 0:
-            return []
+            return empty
 
-        detections: List[Dict] = []
+        detections: List[Dict] = _FrameDetections() if split else []
 
         # Gerçek Ultralytics Boxes nesnesi için tek seferde toplu GPU->CPU->NumPy dönüşümü
         if hasattr(boxes, "xyxy") and hasattr(boxes, "cls") and hasattr(boxes, "conf"):
@@ -203,6 +287,7 @@ class ObjectDetector:
                 else (conf_raw.cpu().numpy() if hasattr(conf_raw, "cpu") else np.asarray(conf_raw))
             )
 
+            cands_list: List[Dict] = []
             for i in range(len(cls_arr)):
                 class_id = int(cls_arr[i])
                 if class_id not in self.target_class_ids:
@@ -211,14 +296,23 @@ class ObjectDetector:
                 x1, y1, x2, y2 = (float(v) for v in xyxy_arr[i])
                 confidence = float(conf_arr[i])
 
-                detections.append({
+                det = {
                     "bbox": [x1, y1, x2, y2],
                     "class_id": class_id,
                     "class_name": self.target_class_ids[class_id],
                     "confidence": round(confidence, 4),
                     "track_id": None,
                     "team": None,
-                })
+                }
+                if split and det["class_name"] == config.BALL_CLASS_NAME:
+                    cands_list.append(det)
+                    if confidence < self.confidence_threshold:
+                        continue
+                elif confidence < self.confidence_threshold and split:
+                    continue
+                detections.append(det)
+            if split:
+                detections.ball_candidates = self._merge_ball_candidates(cands_list, self._ball_cand_max)
             return detections
 
         # Test mock'ları (list[FakeBox]) için uyumluluk yolu
@@ -267,7 +361,7 @@ class ObjectDetector:
         with torch.inference_mode():
             results = self.model.predict(
                 source=frame,
-                conf=self.confidence_threshold,
+                conf=self._predict_conf,
                 iou=self.iou_threshold,
                 device=self.device,
                 imgsz=self.imgsz,
@@ -291,7 +385,7 @@ class ObjectDetector:
             with torch.inference_mode():
                 results = self.model.predict(
                     source=frames,
-                    conf=self.confidence_threshold,
+                    conf=self._predict_conf,
                     iou=self.iou_threshold,
                     device=self.device,
                     imgsz=self.imgsz,
@@ -378,8 +472,12 @@ def iter_frame_detections(
     def _detect(batch):
         images = [frame for _, frame in batch]
         if len(images) > 1:
-            return detector.detect_batch(images)
-        return [detector.detect_frame(images[0])]
+            dets = detector.detect_batch(images)
+        else:
+            dets = [detector.detect_frame(images[0])]
+        if getattr(detector, "wants_ball_hires", None) is True:
+            detector.add_hires_ball_candidates([i for i, _ in batch], images, dets)
+        return dets
 
     def _emit(batch, detections):
         for (frame_idx, frame), raw_detections in zip(batch, detections):

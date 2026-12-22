@@ -150,6 +150,10 @@ def parse_args(argv=None):
         help="Kopan oyuncu izlerini sonradan birleştir (varsayılan: config.TRACK_STITCH_ENABLED)"
     )
     parser.add_argument(
+        "--ball-path", action=argparse.BooleanOptionalAction, default=None,
+        help="Top yolunu çok adaylı küresel yol seçimiyle bul (varsayılan: config.BALL_PATH_ENABLED)"
+    )
+    parser.add_argument(
         "--no-homography-log", action="store_true",
         help="Kare bazında kalibrasyon kaydını (homography_log.csv) yazmayı atla"
     )
@@ -276,9 +280,25 @@ def main():
             "python utils/calibrate_homography.py --input <video_yolu>\n"
         )
 
+    ball_path_on = config.BALL_PATH_ENABLED if args.ball_path is None else args.ball_path
+    ball_path_on = bool(ball_path_on and (enable_csv or enable_sql) and hasattr(detector, "enable_ball_candidates"))
+    ball_collector = None
+
     vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}
     with VideoProcessor(args.input, output_video_path, **vp_kwargs) as vp:
         effective_fps = vp.fps
+        if ball_path_on:
+            from modules.ball_path import BallCandidateCollector
+
+            detector.enable_ball_candidates(
+                config.BALL_PATH_CONF, config.BALL_PATH_MAX_CANDS,
+                config.BALL_PATH_HI_IMGSZ, config.BALL_PATH_HI_STRIDE,
+            )
+            ball_collector = BallCandidateCollector(effective_fps)
+            print(
+                f"[Top Yolu] Çok adaylı yol seçimi açık (aday eşiği={config.BALL_PATH_CONF}, "
+                f"ikinci geçiş={config.BALL_PATH_HI_IMGSZ or 'yok'}/her {config.BALL_PATH_HI_STRIDE} kare)."
+            )
         source_fps = getattr(vp, "source_fps", effective_fps)
         cal_start_frame = int(getattr(config, "CALIBRATION_FRAME_INDEX", 0)) // frame_step
         if hybrid_calibrator is not None:
@@ -311,7 +331,8 @@ def main():
                     motion_matrix = None
 
                 # Sahne kesmesi tespit edildiyse aktif oyuncu/top izlerini sıfırla
-                if getattr(motion_tracker, "scene_cut_detected", False):
+                scene_cut = bool(getattr(motion_tracker, "scene_cut_detected", False))
+                if scene_cut:
                     if hasattr(player_tracker, "on_scene_cut"):
                         player_tracker.on_scene_cut()
                     if hasattr(ball_tracker, "on_scene_cut"):
@@ -375,6 +396,13 @@ def main():
                 for det in all_tracked:
                     det["calib_reset"] = calib_reset
 
+                # Top yolu seçimi: adayları saha metresiyle birlikte biriktir (yol maç bitince seçilir)
+                if ball_collector is not None:
+                    cand_dets = [dict(c) for c in getattr(raw_detections, "ball_candidates", [])]
+                    if motion_matrix is not None and cand_dets:
+                        transformer.add_pitch_coordinates(cand_dets, camera_motion_matrix=motion_matrix)
+                    ball_collector.add_frame(frame_idx, cand_dets, is_break=calib_reset or scene_cut)
+
                 # 7) Bu karenin tüm verisini dışa aktarım için biriktir / akıt -- Adım 6
                 exporter.append_frame_data(frame_idx, all_tracked)
 
@@ -403,6 +431,16 @@ def main():
             exporter.postprocess(team_map=team_classifier.get_team_map())
             csv_out_path = exporter.export_to_csv() if enable_csv else None
             sql_out_path = exporter.export_to_sql() if enable_sql else None
+            if ball_collector is not None and (csv_out_path or sql_out_path):
+                from modules.ball_path import apply_ball_path_export_dir
+
+                ball_collector.save(export_dir)
+                bp_sum = apply_ball_path_export_dir(export_dir)
+                if bp_sum:
+                    print(
+                        f"[Top Yolu] {bp_sum['n_selected']} seçilen aday + {bp_sum['n_interpolated']} doldurulan | "
+                        f"top satırı: {bp_sum['old_ball_rows']} -> {bp_sum['new_ball_rows']}"
+                    )
             stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
             if stitch_on and (csv_out_path or sql_out_path):
                 from modules.track_stitcher import stitch_export_dir
