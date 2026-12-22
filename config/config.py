@@ -117,6 +117,18 @@ DETECTION_IMG_SIZE = 960
 DETECTION_HALF = True
 DETECTION_BATCH_SIZE = 8
 
+# Oyuncu dedektörü: "yolo" (varsayılan) | "rfdetr" (CLI: --player-detector). "rfdetr" seçilince oyuncu kutuları
+# RF-DETR Small'dan (tek sınıf `person`, Apache-2.0), top ve kaleci/hakem sınıfı yine YOLO'dan gelir.
+# İsteğe bağlı kurulum: pip install rfdetr==1.13.2 (requirements.txt'te yoktur; yalnız seçilince içe aktarılır).
+# Ölçüm (43 tribün karesi, YOLO -> RF-DETR): bulma 0,45 -> 0,93, kesinlik 0,97 -> 0,90; TV'de ikisi eşit.
+PLAYER_DETECTOR = "yolo"
+RFDETR_PLAYER_MODEL_PATH = (
+    os.environ.get("FOOTBALL_RFDETR_PLAYER_MODEL_PATH") or os.path.join(MODELS_DIR, "football_player_rfdetr_small.pth")
+)
+RFDETR_PLAYER_RESOLUTION = 960       # modelin eğitildiği çözünürlük
+RFDETR_PLAYER_CONFIDENCE = 0.5       # CLI: --player-conf; 0.7'de bulma 0,89, yanlış alarm 1,58 -> 1,28/kare
+RFDETR_PLAYER_CLASS_MATCH_IOU = 0.5  # YOLO kutusuyla en az bu kadar örtüşen oyuncu, sınıfını YOLO'dan alır
+
 # Video çözmeyi ayrı iş parçacığında yapıp sınırlı kuyruğa koyar (kare sayısı; 0 = kapalı)
 VIDEO_PREFETCH_QUEUE_SIZE = 12
 
@@ -804,6 +816,7 @@ SECURITY_ENFORCE_MODEL_DIR_WHITELIST = True
 SECURITY_MODEL_SHA256 = os.environ.get("FOOTBALL_MODEL_SHA256") or None
 SECURITY_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_PITCH_MODEL_SHA256") or None
 SECURITY_RFDETR_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_SHA256") or None
+SECURITY_RFDETR_PLAYER_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PLAYER_MODEL_SHA256") or None
 SECURITY_ALLOWED_OFFICIAL_YOLO_BASENAMES = {
     "yolov8n.pt", "yolov8s.pt", "yolov8m.pt", "yolov8l.pt", "yolov8x.pt",
     "yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt",

@@ -301,7 +301,9 @@ class _ByteTrackEngine:
             )
             t.hits += 1
             t.time_since_update = 0
-            t.det_class = det.get("class_name") or t.det_class
+            # Sınıfı YOLO'dan doğrulanmamış oyuncu kutusu (RF-DETR), izin bilinen kaleci/hakem sınıfını silmez
+            if not det.get("class_inferred"):
+                t.det_class = det.get("class_name") or t.det_class
             t.det_conf = det.get("confidence")
             t.last_det_xyxy = box
             if not t.confirmed and t.hits >= self.n_init:

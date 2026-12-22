@@ -21,8 +21,11 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
+import cv2
 import numpy as np
 import torch
+from scipy.optimize import linear_sum_assignment
+from torchvision.ops import box_iou
 from ultralytics import YOLO
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -438,6 +441,99 @@ class ObjectDetector:
             return []
 
         return self._predict_batch_with_oom_fallback(frames)
+
+
+class RFDETRPlayerDetector(ObjectDetector):
+    """
+    Oyuncu kutularını RF-DETR'den (tek sınıf `person`), topu ve kaleci/hakem sınıfını YOLO'dan alan dedektör.
+
+    YOLO yolu (aday top toplama, 1600 px ikinci geçiş, OOM bölmesi) üst sınıftan aynen gelir; yalnız
+    insan kutuları değiştirilir. YOLO ile örtüşmeyen kutu "player" sayılır ve `class_inferred` ile işaretlenir.
+    """
+
+    def __init__(self, player_model_path: Optional[str] = None, player_confidence: Optional[float] = None, **yolo_kwargs):
+        raw_path = player_model_path or config.RFDETR_PLAYER_MODEL_PATH
+        weights = validate_model_weight_path(
+            raw_path, enforce_whitelist=False, sha256_config_attr="SECURITY_RFDETR_PLAYER_MODEL_SHA256"
+        )
+        if not weights.is_file():
+            raise FileNotFoundError(
+                f"RF-DETR oyuncu modeli ağırlığı bulunamadı: {weights}. Dosyayı buraya koyun ya da yolunu "
+                "FOOTBALL_RFDETR_PLAYER_MODEL_PATH ortam değişkeniyle verin; YOLO için --player-detector yolo kullanın."
+            )
+        try:
+            from rfdetr import RFDETRSmall
+        except ImportError as exc:
+            raise ImportError(
+                f"RF-DETR oyuncu dedektörü için 'rfdetr' paketi gerekli ama yüklenemedi ({exc}). "
+                "Kurulum: pip install rfdetr==1.13.2; YOLO için --player-detector yolo kullanın."
+            ) from exc
+
+        super().__init__(**yolo_kwargs)
+        self.player_model_path = str(weights)
+        self.player_confidence = float(
+            config.RFDETR_PLAYER_CONFIDENCE if player_confidence is None else player_confidence
+        )
+        self._human_class_ids = {n: i for i, n in self.target_class_ids.items() if n in config.HUMAN_CLASS_NAMES}
+        self.player_model = RFDETRSmall(
+            pretrain_weights=self.player_model_path, num_classes=1,
+            resolution=config.RFDETR_PLAYER_RESOLUTION, device=self.device,
+        ).inference(compile=False, dtype=torch.float16 if self.half else torch.float32)
+        print(
+            f"[RFDETRPlayerDetector] Oyuncu modeli yüklendi: {self.player_model_path} "
+            f"(eşik={self.player_confidence}, half={self.half})"
+        )
+
+    # ----------------------------------------------------------------
+    def detect_frame(self, frame: np.ndarray) -> List[Dict]:
+        return self._replace_humans(super().detect_frame(frame), self._predict_players([frame])[0])
+
+    def detect_batch(self, frames: List[np.ndarray]) -> List[List[Dict]]:
+        if not frames:
+            return []
+        yolo_dets = super().detect_batch(frames)
+        return [self._replace_humans(d, p) for d, p in zip(yolo_dets, self._predict_players(frames))]
+
+    def _predict_players(self, frames: List[np.ndarray]) -> List[Any]:
+        """RF-DETR'yi toplu çalıştırır; ekran kartı belleği yetmezse kareleri yarıya bölerek yeniden dener."""
+        try:
+            return self.player_model.predict(
+                [cv2.cvtColor(f, cv2.COLOR_BGR2RGB) for f in frames],
+                threshold=self.player_confidence, include_source_image=False,
+            )
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            if len(frames) <= 1:
+                raise
+        mid = len(frames) // 2
+        return self._predict_players(frames[:mid]) + self._predict_players(frames[mid:])
+
+    def _replace_humans(self, detections: List[Dict], players: Any) -> List[Dict]:
+        """YOLO'nun insan kutularını RF-DETR kutularıyla değiştirir (liste nesnesi ve top adayları korunur)."""
+        humans = [d for d in detections if d["class_name"] in self._human_class_ids]
+        yolo_class: Dict[int, str] = {}
+        if humans and len(players.xyxy):
+            iou = box_iou(
+                torch.as_tensor(players.xyxy, dtype=torch.float32), torch.tensor([d["bbox"] for d in humans])
+            ).numpy()
+            for p, h in zip(*linear_sum_assignment(-iou)):
+                if iou[p, h] >= config.RFDETR_PLAYER_CLASS_MATCH_IOU:
+                    yolo_class[int(p)] = humans[h]["class_name"]
+
+        merged = [d for d in detections if d["class_name"] not in self._human_class_ids]
+        for i, (box, conf) in enumerate(zip(players.xyxy, players.confidence)):
+            name = yolo_class.get(i, "player")
+            merged.append({
+                "bbox": [float(v) for v in box],
+                "class_id": self._human_class_ids[name],
+                "class_name": name,
+                "confidence": round(float(conf), 4),
+                "track_id": None,
+                "team": None,
+                "class_inferred": i not in yolo_class,
+            })
+        detections[:] = merged
+        return detections
 
 
 def iter_frame_detections(
