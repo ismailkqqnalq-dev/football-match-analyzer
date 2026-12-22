@@ -551,6 +551,18 @@ def main():
 
             if analytics_summary is not None:
                 try:
+                    from modules.formation_phases import write_formation_phases
+
+                    write_formation_phases(export_dir)
+                except Exception as exc:
+                    print(f"[Rapor] UYARI: Diziliş özeti üretilemedi, rapor onsuz hazırlanacak: {exc}")
+                try:
+                    from modules.zone_stats import write_zone_summary
+
+                    write_zone_summary(export_dir)
+                except Exception as exc:
+                    print(f"[Rapor] UYARI: Bölge özeti üretilemedi, rapor onsuz hazırlanacak: {exc}")
+                try:
                     from modules.report.builder import build_match_report
 
                     report_path = build_match_report(export_dir)
