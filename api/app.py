@@ -78,7 +78,8 @@ _LOOPBACK_CLIENTS = {"127.0.0.1", "::1"}
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 _UI_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
+    # media-src blob: rapor bu sayfadan blob olarak açılır, CSP'yi miras alır ve yerel maç videosunu oynatır
+    "connect-src 'self'; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; "
     "frame-ancestors 'none'"
 )
 

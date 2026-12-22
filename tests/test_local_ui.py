@@ -24,6 +24,8 @@ def test_local_ui_loopback_embeds_key(tmp_path):
         assert r.status_code == 200
         assert f'<meta name="api-key" content="{KEY}">' in r.text
         assert r.headers["cache-control"] == "no-store"
+        # Rapor blob olarak açılınca CSP miras kalır; yerel maç videosu oynatılabilmeli
+        assert "media-src blob:" in r.headers["content-security-policy"]
 
 
 def test_local_ui_non_loopback_no_key(tmp_path):

@@ -16,7 +16,7 @@
   label { display: block; margin: 8px 0; cursor: pointer; }
   button, a.btn { background: #2e9e5b; color: #fff; border: 0; border-radius: 8px; padding: 12px 20px; font-size: 16px; cursor: pointer; text-decoration: none; display: inline-block; margin: 4px 4px 4px 0; }
   button:disabled { background: #3b4a41; cursor: default; }
-  a.sec { background: #2a4635; }
+  .sec { background: #2a4635; }
   progress { width: 100%; height: 18px; }
   input[type=password], input[type=text] { width: 100%; padding: 10px; box-sizing: border-box; border-radius: 6px; border: 1px solid #4f8a63; background: #0f1b14; color: #eef3ef; }
   .err { background: #5a1f1f; color: #ffd6d6; }
@@ -131,21 +131,30 @@
     xhr.send(fd);
   });
 
+  var JOB_KEY = 'sahalens_job';
+  var MAX_POLL_FAILS = 20; // ~1 dk; uzun analiz tek bir bağlantı takılmasıyla bırakılmaz
+
   function poll(jobId) {
+    sessionStorage.setItem(JOB_KEY, jobId);
     $('bar').removeAttribute('value');
+    var fails = 0;
+    function stop() { clearInterval(t); sessionStorage.removeItem(JOB_KEY); }
+    function failed(msg) { fails += 1; if (fails >= MAX_POLL_FAILS) { clearInterval(t); showError(msg); } }
     var t = setInterval(function () {
       var x = new XMLHttpRequest();
       x.open('GET', '/api/v1/jobs/' + encodeURIComponent(jobId));
       x.setRequestHeader('X-API-Key', key());
       x.onload = function () {
-        if (x.status !== 200) { clearInterval(t); showError('İş durumu alınamadı (kod ' + x.status + ').'); return; }
+        if (x.status === 404) { stop(); showError('Bu analiz artık bulunamıyor. Videoyu yeniden yükleyin.'); return; }
+        if (x.status !== 200) { failed('İş durumu alınamadı (kod ' + x.status + ').'); return; }
+        fails = 0;
         var j = JSON.parse(x.responseText);
         if (j.status === 'queued') { $('statusText').textContent = 'Sırada bekliyor...'; }
-        else if (j.status === 'running') { $('statusText').textContent = 'Analiz yapılıyor, bu işlem birkaç dakika sürebilir. Pencereyi kapatmayın.'; }
+        else if (j.status === 'running') { $('statusText').textContent = 'Analiz yapılıyor. Kısa klip birkaç dakika, tam maç bir saatten uzun sürebilir. SahaLens penceresini kapatmayın.'; }
         else if (j.status === 'completed') { clearInterval(t); done(jobId, j.artifacts || []); }
-        else if (j.status === 'failed') { clearInterval(t); showError('Analiz tamamlanamadı. Başka bir video ile tekrar deneyin.'); }
+        else if (j.status === 'failed') { stop(); showError('Analiz tamamlanamadı. Başka bir video ile tekrar deneyin.'); }
       };
-      x.onerror = function () { clearInterval(t); showError('Sunucuyla bağlantı koptu.'); };
+      x.onerror = function () { failed('Sunucuyla bağlantı koptu. SahaLens penceresi açıksa sayfayı yenileyin.'); };
       x.send();
     }, 3000);
   }
@@ -157,6 +166,7 @@
   // Anahtar başlıkta gittiği için dosyalar fetch ile indirilip blob olarak açılır.
   function fetchBlob(jobId, name, open) {
     var win = open ? window.open('', '_blank') : null;
+    if (win) win.opener = null;
     fetch('/api/v1/jobs/' + encodeURIComponent(jobId) + '/artifacts/' + name, { headers: { 'X-API-Key': key() } })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.blob(); })
       .then(function (b) {
@@ -171,8 +181,8 @@
   function done(jobId, artifacts) {
     $('progressCard').classList.add('hidden');
     var box = $('links'); box.textContent = '';
-    artifacts.forEach(function (name) {
-      if (!LABELS[name]) return;
+    Object.keys(LABELS).forEach(function (name) {
+      if (artifacts.indexOf(name) < 0) return;
       var b = document.createElement('button');
       b.textContent = LABELS[name];
       if (name !== 'match_report.html') b.className = 'sec';
@@ -181,6 +191,15 @@
     });
     $('resultCard').classList.remove('hidden');
     busy = false; refresh();
+  }
+
+  // Sayfa yenilenirse süren ya da biten analize geri dön
+  var savedJob = sessionStorage.getItem(JOB_KEY);
+  if (savedJob && key()) {
+    busy = true; refresh();
+    $('statusText').textContent = 'Analiz durumu alınıyor...';
+    $('progressCard').classList.remove('hidden');
+    poll(savedJob);
   }
 })();
 </script>
