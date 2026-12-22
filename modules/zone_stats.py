@@ -340,7 +340,7 @@ def compute_zone_summary(run_dir: str) -> Dict[str, Any]:
     notes = [
         "Top ve pas tespiti yaklaşıktır; sayılar kesin olay kaydı değil, kameradan kestirilmiş değerlerdir.",
         "Pas ve top kaybı bölgesi topun son temas noktasına, top kazanma bölgesi topun alındığı noktaya göredir.",
-        "Her takım kendi hücum yönü +x olacak şekilde çevrilmiştir; sol/sağ hücum yönüne bakılarak okunur.",
+        "Sol ve sağ, takımın hücum yönüne göredir.",
     ]
     if not have_events:
         notes.append("Pas olayı bulunamadı; pas, kayıp ve kazanma sayıları sıfırdır.")

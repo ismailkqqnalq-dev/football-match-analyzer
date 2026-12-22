@@ -2120,17 +2120,17 @@
     }
     const conf = tNum(blk.confidence);
     const low = conf !== null && conf < 0.5;
-    v.big.textContent = (low ? "~" : "") + blk.formation;
+    v.big.textContent = low ? "Net değil" : blk.formation;  // düşük güvende kesin diziliş iddiası yok
     if (low) v.big.classList.add("low");
     v.sub.textContent = (conf !== null ? "Güven: %" + Math.round(conf * 100) : "") +
       (tNum(blk.seconds) !== null ? " · Süre: " + tMinutes(blk.seconds) : "");
     if (low) {
       v.warn.style.display = "block";
-      v.warn.textContent = "Düşük güven: bu diziliş kesin değil, oyuncular sık yer değiştirmiş olabilir. Aşağıdaki diğer ihtimallere de bakın.";
+      v.warn.textContent = "Tek bir diziliş adı verecek kadar net değil. Noktalar oyuncuların ortalama yerleridir.";
     }
     const alts = (Array.isArray(blk.alternatives) ? blk.alternatives : []).filter(function (a) { return a && a.formation; });
     if (alts.length && (low || conf === null)) {
-      v.alt.textContent = "Diğer ihtimaller: " + alts.slice(0, 4).map(function (a) {
+      v.alt.textContent = (low ? "En yakın: " + blk.formation + " · " : "") + "Diğer ihtimaller: " + alts.slice(0, 4).map(function (a) {
         return a.formation + (tNum(a.share) !== null ? " (%" + Math.round(a.share * 100) + ")" : "");
       }).join(", ");
     }
@@ -2342,7 +2342,8 @@
           let txt = "veri yok";
           if (b && b.status === "ok" && b.formation) {
             const c = tNum(b.confidence);
-            txt = b.formation + (c !== null ? " (güven %" + Math.round(c * 100) + (c < 0.5 ? ", düşük" : "") + ")" : "");
+            txt = c !== null && c < 0.5 ? "Net değil (en yakın " + b.formation + ")"
+              : b.formation + (c !== null ? " (güven %" + Math.round(c * 100) + ")" : "");
           }
           tr.appendChild(tEl("td", "", txt));
         });

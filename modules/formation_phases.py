@@ -445,8 +445,6 @@ def write_formation_phases(run_dir: Any, hz: float = SAMPLE_HZ) -> Optional[str]
     result["status"] = "ok" if "ok" in statuses else "insufficient"
     if result["status"] == "insufficient":
         result["reason"] = "İki takım için de yeterli diziliş verisi yok."
-    notes.append("Kimlikten bağımsız kare bazlı yöntem: ~5 Hz örneklenen karelerde görünen 9-10 saha oyuncusu "
-                 "10 rol yuvasına eşlendi; kaleci, hakem ve top hariç.")
-    notes.append("Güven düşükse diziliş kesin sayılmamalı; 'alternatives' listesi yakın kalıpları gösterir.")
-    notes.append("Topla/topsuz fazlarda kısa el değiştirmeler (<%.0f sn) ve geçiş anları dışlandı." % MIN_RUN_SEC)
+    notes.append("Noktalar takımın o anlardaki ortalama yerleşimidir; yalnız 9-10 saha oyuncusunun birlikte göründüğü anlar kullanıldı.")
+    notes.append("Topun kısa süreli el değiştirdiği anlar sayılmadı.")
     return _save()
