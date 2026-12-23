@@ -109,7 +109,11 @@ PITCH_KEYPOINT_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_pose.pt")
 PITCH_KEYPOINT_MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi
 # RF-DETR 19-nokta (yarı saha) saha kalibrasyon modeli (ayrı venv-tv ortamında çıkarım)
 RFDETR_PITCH_MODEL_PATH = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_PATH") or ""
-PITCH_KEYPOINT_SOURCE = "yolo_pose"  # "yolo_pose" (varsayılan) | "rfdetr_json"
+RFDETR_PITCH_LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_rfdetr_v7.pth")  # "rfdetr" kaynağının ağırlığı (yalnız models/ içinden)
+RFDETR_PYTHON_PATH = os.environ.get("FOOTBALL_RFDETR_PYTHON") or r"C:\football_data\venvs\rfdetr\Scripts\python.exe"
+PITCH_RFDETR_STEP = 5  # "rfdetr" kaynağı her N karede bir nokta üretir
+# "yolo_pose" (varsayılan) | "rfdetr" (v7 noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON)
+PITCH_KEYPOINT_SOURCE = os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") or "yolo_pose"
 PITCH_KEYPOINT_JSON_PATH = os.environ.get("FOOTBALL_PITCH_KEYPOINT_JSON_PATH") or ""
 
 # YOLO çıkarım (inference) çözünürlüğü, FP16 ve batch ayarları
