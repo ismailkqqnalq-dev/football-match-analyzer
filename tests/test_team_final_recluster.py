@@ -60,10 +60,20 @@ def _split(final):
     return {t for t, x in rest.items() if x == black}, {t for t, x in rest.items() if x != black}
 
 
+def _fixed_light(clf, tones=((30.0, 0.0, 0.0),)):
+    """Kare görüntüsü olmayan denemeler: `tones` kare başına ışık tonu (son değer sürer)."""
+    log = iter(tones)
+
+    def note(_dets, _frame):
+        clf._light_log.extend(np.array(t, np.float32) for t in [next(log, None)] if t is not None)
+    return note
+
+
 def _clf_with_tones(tones, frames, ghosts=()):
     """`tones`: iz -> ton özelliği; `ghosts`: her karede takibin yalnız tahmin ettiği izler."""
     clf = TeamClassifier(n_clusters=2, min_unique_tracks=999)
     clf.extract_jersey_color = lambda _frame, bbox, tone=None: np.array(tones[bbox[0]], np.float32)
+    clf._note_light_and_classes = _fixed_light(clf)
     for f in range(frames):
         clf.assign_teams([{"track_id": t, "class_name": "player", "bbox": [t], "is_predicted": t in ghosts}
                           for t in tones], None)
@@ -121,6 +131,63 @@ def test_goalkeeper_and_referee_locks_are_left_out(recluster_on):
     assert not {"1", "2"} & set(clf.recluster_teams())
 
 
+def test_one_wrong_referee_detection_does_not_remove_the_player(recluster_on):
+    """Tespit bir karede hakem derse canlı etiket kalıcı "Referee" olabiliyor; çoğunlukla hakem denen iz ise hakemdir."""
+    clf = TeamClassifier(n_clusters=2)
+    frame, dets = _scene()
+    for f in range(N_FRAMES):
+        clf.assign_teams([d | {"class_name": "referee"} if (d["track_id"] == 6 and f == N_FRAMES - 1)
+                          or (d["track_id"] == 5 and f % 3) else dict(d) for d in dets], frame)
+    assert clf.team_assignment[6] == "Referee"
+    final = clf.recluster_teams()
+    assert final["6"] == final["7"] != final["1"]
+    assert "5" not in final
+
+
+DAY_RED, DAY_BLACK, NIGHT_RED, NIGHT_BLACK = (29.0, 47.0, 37.0), (25.0, -6.0, 29.0), (25.0, 14.0, 4.0), (25.0, -19.0, 24.0)
+
+
+@pytest.mark.parametrize("n_day", [100, 60])
+def test_teams_survive_a_light_change(recluster_on, n_day):
+    """Ölçülen maç (p4PBghOqYi0): karanlıktaki kırmızı, aydınlıktaki kırmızıdan çok siyaha yakın."""
+    rng = np.random.default_rng(1)
+    tones = {t: np.add([DAY_RED, DAY_BLACK, NIGHT_RED, NIGHT_BLACK][t // 10], rng.normal(0, 1, 3)) for t in range(40)}
+    clf = TeamClassifier(n_clusters=2, min_unique_tracks=999)
+    clf.extract_jersey_color = lambda _frame, bbox, tone=None: np.array(tones[bbox[0]], np.float32)
+    clf._note_light_and_classes = _fixed_light(clf, [(28.0, -6.0, 18.0)] * n_day + [(15.0, -14.0, 2.0)] * (200 - n_day))
+    for f in range(200):
+        ids = range(20) if f < n_day else range(20, 40)
+        clf.assign_teams([{"track_id": t, "class_name": "player", "bbox": [t]} for t in ids], None)
+    final = clf.recluster_teams()
+    red = {final[str(t)] for t in (*range(10), *range(20, 30))}
+    assert len(red) == 1 and red.isdisjoint(final[str(t)] for t in (*range(10, 20), *range(30, 40)))
+
+
+def test_short_light_change_is_not_clustered_alone(recluster_on):
+    clf = _clf_with_tones({t: (33.0 + 0.1 * t, 18.0, 11.0) if t < 5 else (29.0 + 0.1 * t, -8.0, 9.0) for t in range(10)}, 10)
+    clf._light_log += [np.array((5.0, 0.0, 0.0), np.float32)]
+    clf._final_samples[0][2].append((len(clf._light_log) - 1, np.array(BLACK_TONE, np.float32)))  # tek kare, tek iz
+    final = clf.recluster_teams()
+    assert {t for t, x in final.items() if x == final["0"]} == set("01234")
+
+
+def test_two_shades_of_one_kit_are_one_team(recluster_on):
+    """Ölçülen maç (RHz5BwVCTyU): az görünen mavi takım, beyazın iki tonundan sonra üçüncü küme kalıyordu."""
+    centers = [(35.8, 0.1, -4.8)] * 8 + [(32.6, 1.5, -2.2)] * 3 + [(30.1, 2.5, -9.7)] * 2
+    tones = {t: np.add(c, 0.05 * (t % 3)) for t, c in enumerate(centers)}
+    final = _clf_with_tones(tones, 10).recluster_teams()
+    assert {t for t, x in final.items() if x == final["12"]} == {"11", "12"}
+
+
+def test_light_is_measured_on_real_frames(recluster_on, monkeypatch):
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_LIGHT_STRIDE", 1)
+    clf = TeamClassifier(n_clusters=2)
+    for level in (200, 200, 30, 30):
+        clf.assign_teams([], np.full((108, 192, 3), level, np.uint8))
+    groups = clf._light_groups()
+    assert groups[0] == groups[1] != groups[2] == groups[3]
+
+
 def test_samples_per_track_are_bounded_and_span_the_match(recluster_on, monkeypatch):
     monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE", 1)
     clf = TeamClassifier(n_clusters=2)
@@ -130,7 +197,7 @@ def test_samples_per_track_are_bounded_and_span_the_match(recluster_on, monkeypa
         clf._collect_final_sample(1, None, None)
     n_seen, _, samples = clf._final_samples[1]
     assert n_seen == 5000 and len(samples) <= config.TEAM_CLASSIFIER_FINAL_MAX_SAMPLES
-    assert len(samples) >= config.TEAM_CLASSIFIER_FINAL_MAX_SAMPLES // 2 and samples[0][0] == 0
+    assert len(samples) >= config.TEAM_CLASSIFIER_FINAL_MAX_SAMPLES // 2 and samples[0][1][0] == 0
 
 
 @pytest.mark.parametrize("flush_interval", [0, 2])
@@ -138,7 +205,7 @@ def test_exporter_relabels_only_player_rows(tmp_path, flush_interval):
     ex = DataExporter(fps=25.0, output_dir=str(tmp_path), flush_interval=flush_interval,
                       enable_csv=True, enable_sql=True)
     rows = [(1, "player", "Team B"), (2, "player", None), (3, "goalkeeper", "Team B"),
-            (4, "referee", "Referee"), (5, "player", "Referee"), ("ball", "ball", None)]
+            (4, "referee", "Referee"), (5, "player", "Referee"), (6, "player", "Referee"), ("ball", "ball", None)]
     for f in range(8):
         ex.append_frame_data(f, [{"track_id": t, "class_name": c, "team": team, "bbox": [0, 0, 9, 9],
                                   "confidence": 0.9} for t, c, team in rows])
@@ -147,7 +214,7 @@ def test_exporter_relabels_only_player_rows(tmp_path, flush_interval):
     csv_df = pd.read_csv(ex.export_to_csv())
     with sqlite3.connect(ex.export_to_sql()) as conn:
         sql_df = pd.read_sql_query(f'SELECT * FROM "{config.EXPORT_SQL_TABLE_NAME}"', conn)
-    expected = {"1": "Team A", "2": "Team A", "3": "Team B", "4": "Referee", "5": "Referee"}
+    expected = {"1": "Team A", "2": "Team A", "3": "Team B", "4": "Referee", "5": "Team A", "6": "Referee"}
     for df in (csv_df, sql_df):
         assert len(df) == 8 * len(rows)
         people = df[df.class_name != "ball"]
@@ -217,7 +284,7 @@ def test_setting_is_off_by_default_and_off_path_is_untouched(tmp_path, monkeypat
     def boom(*a, **k):
         raise AssertionError("ayar kapalıyken yeni kod çalışmamalı")
 
-    for cls, name in ((TeamClassifier, "_collect_final_sample"), (TeamClassifier, "recluster_teams"),
+    for cls, name in ((TeamClassifier, "_note_light_and_classes"), (TeamClassifier, "_collect_final_sample"), (TeamClassifier, "recluster_teams"),
                       (DataExporter, "relabel_teams")):
         monkeypatch.setattr(cls, name, boom)
     df, summary, _ = _run_main(tmp_path, monkeypatch, 5)
@@ -236,12 +303,17 @@ def split_on(monkeypatch, recluster_on):
     monkeypatch.setattr(config, "TEAM_CLASSIFIER_SPLIT_PENALTY", 3.0)
 
 
-def _swap_clf(tone_1, tone_6, touch=(), lost=(), frames=200):
-    """1-5 kırmızı, 6-10 siyah; `tone_1`/`tone_6`: kare -> 1 ve 6 numaralı izin rengi; `touch` karelerinde kutuları örtüşür."""
+def _swap_clf(tone_1, tone_6, touch=(), lost=(), frames=200, light=((30.0, 0.0, 0.0),), kit=None):
+    """
+    1-5 kırmızı, 6-10 siyah; `tone_1`/`tone_6`: kare -> 1 ve 6 numaralı izin rengi; `touch` karelerinde kutuları
+    örtüşür. `kit(f)`: (varsa) o karede iki takımın rengi.
+    """
     clf = TeamClassifier(n_clusters=2, min_unique_tracks=999)
     clf.extract_jersey_color = lambda tones, bbox, tone=None: np.array(tones[int(bbox[1])], np.float32)
+    clf._note_light_and_classes = _fixed_light(clf, light)
     for f in range(frames):
-        tones = {t: RED_TONE if t <= 5 else BLACK_TONE for t in range(1, 11)} | {1: tone_1(f), 6: tone_6(f)}
+        red, black = kit(f) if kit else (RED_TONE, BLACK_TONE)
+        tones = {t: red if t <= 5 else black for t in range(1, 11)} | {1: tone_1(f), 6: tone_6(f)}
         clf.frame_idx = f
         clf.assign_teams([{"track_id": t, "class_name": "player",
                            "bbox": [0 if t == 6 and f in touch else 100 * t if t != 1 else 0, t, 40, 90 + t]
@@ -260,6 +332,18 @@ def test_swapped_tracks_are_split_at_the_contact(split_on):
     assert len({new_1, new_6} | set(range(1, 11))) == 12, "yeni kimlikler çakışmamalı"
     assert final["1"] == final["2"] == final[str(new_6)]
     assert final["6"] == final["7"] == final[str(new_1)] != final["1"]
+
+
+def test_split_uses_the_colours_of_the_current_light(split_on):
+    """Işık değişince herkesin rengi kayar: temas olsa da bölünmemeli; karanlıktaki gerçek el değiştirme bölünmeli."""
+    day, night = (DAY_RED, DAY_BLACK), (NIGHT_RED, NIGHT_BLACK)
+    clf = _swap_clf(lambda f: day[0] if f < 100 else night[0], lambda f: day[1] if f < 100 else night[1 if f < 150 else 0],
+                    touch=(*range(95, 105), *range(145, 153)), kit=lambda f: day if f < 100 else night,
+                    light=[(28.0, -6.0, 18.0)] * 100 + [(15.0, -14.0, 2.0)] * 100)
+    final = clf.recluster_teams()
+    assert set(clf.track_splits) == {"6"}
+    (start, new_id), = clf.track_splits["6"]
+    assert abs(start - 150) <= 5 and final[str(new_id)] == final["1"] == final["2"] != final["6"]
 
 
 def test_colour_change_without_contact_is_not_split(split_on):

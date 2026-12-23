@@ -910,7 +910,7 @@ class DataExporter:
                     )
                     conn.executemany(
                         f'UPDATE "{self._active_table_name or self._get_table_name()}" SET team = ? '
-                        "WHERE track_id = ? AND class_name NOT IN (?, ?, ?) AND team IS NOT 'Referee'",
+                        "WHERE track_id = ? AND class_name NOT IN (?, ?, ?)",
                         [(team, tid, *fixed) for tid, team in team_map.items()],
                     )
             finally:

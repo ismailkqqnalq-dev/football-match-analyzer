@@ -351,12 +351,18 @@ TEAM_CLASSIFIER_BACKFILL_TEAMS = True
 # True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
 # yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
 # model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
-# Varsayılan KAPALI: 24 maçta ortalama doğruluk %81,5 -> %88,0 ama 10 maç düştü (en çok 17 puan) ve
-# bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
+# Varsayılan KAPALI: 40 maçta ortalama doğruluk %82,4 -> %93,3 (en çok düşüş 6 puan), eski 24 maçta
+# %79,9 -> %90,0 (13 puan). Bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
 TEAM_CLASSIFIER_FINAL_RECLUSTER = False
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
-TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 20  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
-TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 32    # iz başına üst sınır; dolunca örnekler seyreltilir
+TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 10  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
+TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 64    # iz başına üst sınır; dolunca örnekler seyreltilir
+# Işık değişimi (gün batımı, projektör, bulut): karelerin ortalama tonu bu kadar farklıysa o kareler ayrı kümelenir.
+TEAM_CLASSIFIER_LIGHT_CHANGE = 12.0
+TEAM_CLASSIFIER_LIGHT_STRIDE = 25         # kaç karede bir ışık ölçülür
+TEAM_CLASSIFIER_LIGHT_MIN_TRACKS = 8      # daha az iz görülen ışık bölümü ayrı kümelenmez
+# En ağır iki kümenin renk farkı bundan azsa ikisi aynı formadır (ör. güneşte ve gölgede beyaz).
+TEAM_CLASSIFIER_MIN_KIT_DISTANCE = 6.0
 # True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
 # track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
 # o anda kutu başka bir kişiyle örtüşmüş ya da oyuncu kaybolmuşsa bölünür (güneş/gölge geçişi bölmesin).
