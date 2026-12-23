@@ -233,14 +233,14 @@ TRACKER_HIGH_CONF_THRESH = 0.45
 TRACKER_LOW_CONF_THRESH = 0.05
 TRACKER_NEW_TRACK_CONF_THRESH = 0.30
 
-# Hayalet kutu ayarları (varsayılan KAPALI). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
+# Hayalet kutu ayarları (varsayılan AÇIK; ölçümü TEAM_CLASSIFIER_FINAL_RECLUSTER yanında). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
 # yaşar; bu kutular boş çimde sürüklenebilir. Son ikisi yalnız ByteTrack'te çalışır.
 # Tahmin kutusu en fazla kaç kare dışa verilsin (None = sınırsız; iz kimliği içeride yine yaşar)
-TRACKER_MAX_PREDICTED_OUTPUT_FRAMES = None
+TRACKER_MAX_PREDICTED_OUTPUT_FRAMES = 5
 # Kayıp oyuncunun kutu boyunu dondur (True) ya da son büyüme hızıyla büyütmeye devam et (False)
-TRACKER_FREEZE_LOST_BOX_SIZE = False
+TRACKER_FREEZE_LOST_BOX_SIZE = True
 # Kamera dönüşünü/yakınlaşmasını iz konumlarına uygula (tahmin kutusu sahneyle birlikte kayar)
-TRACKER_CAMERA_COMPENSATION = False
+TRACKER_CAMERA_COMPENSATION = True
 
 # ------------------------------------------------------------------
 # TOP TAKİBİ (BALL TRACKING) AYARLARI
@@ -351,9 +351,9 @@ TEAM_CLASSIFIER_BACKFILL_TEAMS = True
 # True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
 # yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
 # model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
-# Varsayılan KAPALI: 40 maçta ortalama doğruluk %82,4 -> %93,3 (en çok düşüş 6 puan), eski 24 maçta
-# %81,5 -> %92,2 (13 puan). Bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
-TEAM_CLASSIFIER_FINAL_RECLUSTER = False
+# Varsayılan AÇIK (iz bölme ve TRACKER_* hayalet kutu ayarlarıyla birlikte): 24 görülmemiş maçlık sınavda takım
+# doğruluğu %82,3 -> %92,5, fark +10,2 puan [+5,0, +16,3]; en kötü maç -7,7 puan, %65 altındaki maç 4 -> 1.
+TEAM_CLASSIFIER_FINAL_RECLUSTER = True
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
 TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 10  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
 TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 64    # iz başına üst sınır; dolunca örnekler seyreltilir
@@ -369,9 +369,9 @@ TEAM_CLASSIFIER_MIN_KIT_DISTANCE = 6.0
 # True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
 # track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
 # o anda kutu başka bir kişiyle örtüşmüş ya da oyuncu kaybolmuşsa bölünür (güneş/gölge geçişi bölmesin).
-# Varsayılan KAPALI: 14 görülmüş maçta etiketli kırpıntı doğruluğu 580 -> 596 / 641 (10 maç arttı, 1 düştü);
-# ayar aynı maçlara bakılarak seçildi, yeni maçlarda sınanmadan açılmasın.
-TEAM_CLASSIFIER_SPLIT_TRACKS = False
+# Varsayılan AÇIK: 14 görülmüş maçta etiketli kırpıntı doğruluğu 580 -> 596 / 641 (10 maç arttı, 1 düştü);
+# görülmemiş maç sınavı TEAM_CLASSIFIER_FINAL_RECLUSTER ile birlikte yapıldı (sonuç yukarıda).
+TEAM_CLASSIFIER_SPLIT_TRACKS = True
 TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE = 5   # iz başına kaç gerçek kutuda bir renk örneği alınır
 TEAM_CLASSIFIER_SPLIT_PENALTY = 3.0       # renk değişimi en az bu kadar net örnekle kanıtlanmalı (aradaki parça: iki katı)
 TEAM_CLASSIFIER_SPLIT_MIN_OVERLAP = 0.3   # örtüşme: kesişim / küçük kutunun alanı

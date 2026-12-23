@@ -39,7 +39,14 @@ def _run(kits=KITS, frames=N_FRAMES):
 
 @pytest.fixture
 def recluster_on(monkeypatch):
+    """Yalnız video sonu kümelemesi; iz bölme ayrıca `split_on` ile açılır."""
     monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", True)
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_SPLIT_TRACKS", False)
+
+
+def test_recluster_and_split_are_on_by_default():
+    assert config.TEAM_CLASSIFIER_FINAL_RECLUSTER is True
+    assert config.TEAM_CLASSIFIER_SPLIT_TRACKS is True
 
 
 def test_live_model_merges_teams_but_final_recluster_separates_them(recluster_on):
@@ -256,6 +263,7 @@ def _run_main(tmp_path, monkeypatch, flush_interval, extra=()):
         return real_draw(self, img, detections, inplace=inplace)
 
     monkeypatch.setattr(main_module, "ObjectDetector", Detector)
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)  # taklit takipçide apply_camera_motion yok
     monkeypatch.setattr(main_module, "PlayerTracker", Tracker)
     monkeypatch.setattr(main_module, "BallTracker", Ball)
     monkeypatch.setattr(VideoProcessor, "draw_detections", draw)
@@ -278,8 +286,8 @@ def test_main_final_teams_reach_csv_summary_and_video(tmp_path, monkeypatch, rec
     assert all(d[1] == teams[1] and d[10] == teams[10] for d in drawn)
 
 
-def test_setting_is_off_by_default_and_off_path_is_untouched(tmp_path, monkeypatch):
-    assert config.TEAM_CLASSIFIER_FINAL_RECLUSTER is False
+def test_off_path_is_untouched(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)
 
     def boom(*a, **k):
         raise AssertionError("ayar kapalıyken yeni kod çalışmamalı")
@@ -368,8 +376,7 @@ def test_brief_or_flickering_colour_does_not_split(split_on, tone):
     assert "1" not in clf.track_splits
 
 
-def test_split_setting_is_off_by_default_and_leaves_recluster_untouched(recluster_on, monkeypatch):
-    assert config.TEAM_CLASSIFIER_SPLIT_TRACKS is False
+def test_split_off_leaves_recluster_untouched(recluster_on, monkeypatch):
     for name in ("_note_unsure_tracks", "_collect_split_sample", "_split_tracks"):
         monkeypatch.setattr(TeamClassifier, name, lambda *a, **k: pytest.fail("ayar kapalıyken yeni kod çalışmamalı"))
     clf = _swap_clf(lambda f: RED_TONE if f < 100 else BLACK_TONE, lambda f: BLACK_TONE, touch=range(95, 103))

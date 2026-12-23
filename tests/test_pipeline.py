@@ -38,6 +38,8 @@ def _make_synthetic_jersey_frame(players_spec):
 
 
 def test_team_classifier_lab_cache_and_finetune(monkeypatch):
+    # Sayılan, canlı modelin renk çıkarımıdır; video sonu kümelemesi kendi örneklerini ayrıca toplar
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)
     # 1) Standart LAB modu: 2 takım + 1 hakem grubu + önbellek çağrı sayısı doğrulaması
     monkeypatch.setattr(config, "USES_FINE_TUNED_FOOTBALL_MODEL", False)
 

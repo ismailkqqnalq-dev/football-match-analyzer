@@ -802,6 +802,8 @@ def test_r2_main_cli_priority_and_no_auto_calibrate_flag(tmp_path, monkeypatch):
 
     monkeypatch.setattr(main_module, "VideoProcessor", DummyVP)
     monkeypatch.setattr(main_module, "ObjectDetector", DummyDetector)
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)  # taklit takipçide apply_camera_motion yok
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     monkeypatch.setattr(main_module, "PlayerTracker", DummyPlayerTracker)
     monkeypatch.setattr(main_module, "BallTracker", DummyBallTracker)
     monkeypatch.setattr(main_module, "TeamClassifier", DummyTeamClassifier)

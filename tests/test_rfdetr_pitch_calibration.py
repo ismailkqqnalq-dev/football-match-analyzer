@@ -532,6 +532,8 @@ def test_main_cli_default_yolo_pose_unchanged_and_rfdetr_json_works(tmp_path, mo
 
     monkeypatch.setattr(main_module, "VideoProcessor", DummyVP)
     monkeypatch.setattr(main_module, "ObjectDetector", DummyDetector)
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)  # taklit takipçide apply_camera_motion yok
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     monkeypatch.setattr(main_module, "PlayerTracker", DummyPlayerTracker)
     monkeypatch.setattr(main_module, "BallTracker", DummyBallTracker)
     monkeypatch.setattr(main_module, "TeamClassifier", DummyTeamClassifier)

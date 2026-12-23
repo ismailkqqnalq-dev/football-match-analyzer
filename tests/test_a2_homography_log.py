@@ -158,6 +158,8 @@ def _patch_pipeline(monkeypatch, n_frames=6):
         def calibrate_frame(self, frame):
             return CalibrationResult(success=True, homography_matrix=H_px_to_m, num_keypoints=12)
 
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)  # taklit takipçide apply_camera_motion yok
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     for name, obj in (
         ("VideoProcessor", DummyVP),
         ("ObjectDetector", DummyDetector),

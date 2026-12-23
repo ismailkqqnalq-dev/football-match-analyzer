@@ -22,13 +22,21 @@ def _shift(dx, dy=0.0):
     return np.array([[1, 0, -dx], [0, 1, -dy], [0, 0, 1]], dtype=np.float64)
 
 
-def test_settings_are_off_by_default():
-    assert config.TRACKER_MAX_PREDICTED_OUTPUT_FRAMES is None
-    assert config.TRACKER_FREEZE_LOST_BOX_SIZE is False
-    assert config.TRACKER_CAMERA_COMPENSATION is False
+@pytest.fixture
+def settings_off(monkeypatch):
+    """Eski davranış: üç ayar da kapalı."""
+    monkeypatch.setattr(config, "TRACKER_MAX_PREDICTED_OUTPUT_FRAMES", None)
+    monkeypatch.setattr(config, "TRACKER_FREEZE_LOST_BOX_SIZE", False)
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)
 
 
-def test_default_keeps_predicted_boxes_until_max_age():
+def test_settings_are_on_by_default():
+    assert config.TRACKER_MAX_PREDICTED_OUTPUT_FRAMES == 5
+    assert config.TRACKER_FREEZE_LOST_BOX_SIZE is True
+    assert config.TRACKER_CAMERA_COMPENSATION is True
+
+
+def test_settings_off_keeps_predicted_boxes_until_max_age(settings_off):
     t = _tracker()
     t.update([_det(100)])
     counts = [len(t.update([])) for _ in range(71)]
@@ -47,7 +55,7 @@ def test_predicted_boxes_hidden_after_limit_but_id_survives(monkeypatch, limit):
     assert back[0]["is_predicted"] is False
 
 
-def test_lost_box_size_frozen(monkeypatch):
+def test_lost_box_size_frozen(settings_off, monkeypatch):
     """Yarım kutuyla biten iz (boy hızla değişirken kayıp) büyüyüp küçülmemeli."""
     def run():
         t = _tracker()
@@ -63,7 +71,7 @@ def test_lost_box_size_frozen(monkeypatch):
     assert frozen[-1] == pytest.approx(frozen[0])
 
 
-def test_camera_compensation_keeps_id_through_pan(monkeypatch):
+def test_camera_compensation_keeps_id_through_pan(settings_off, monkeypatch):
     """Oyuncu 10 kare görünmezken kamera hızla dönüyor: kutu sahneyle birlikte kaymalı."""
     def run():
         t = _tracker()

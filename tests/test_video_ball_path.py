@@ -89,6 +89,8 @@ def _make_video(path, n):
 
 def _run(monkeypatch, tmp_path, n=24, extra=()):
     monkeypatch.setattr(main_module, "ObjectDetector", _Detector)
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)  # taklit takipçide apply_camera_motion yok
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     monkeypatch.setattr(main_module, "PlayerTracker", _PlayerTracker)
     monkeypatch.setattr(main_module, "BallTracker", _OldBallTracker)
     monkeypatch.setattr(main_module, "TeamClassifier", _Team)
