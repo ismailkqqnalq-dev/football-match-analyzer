@@ -74,6 +74,7 @@ from modules.analytics_common import (
     _bool_mask,
     _compact_bool_series,
     _encode_clean_strings,
+    _has_enough_pitch_coords,
 )
 from modules.pitch_orientation import (
     compute_ball_kinematic_filter,
@@ -740,7 +741,11 @@ class MLAnalyzer:
         has_pitch_players = bool((has_valid_pitch & is_player).any())
         has_pitch_ball = bool((has_valid_pitch & is_ball).any())
         has_any_ball = bool(is_ball.any())
-        return has_pitch_players, has_pitch_ball, bool(has_pitch_players and (has_pitch_ball or not has_any_ball))
+        # MatchAnalyzer ile aynı kural: birkaç metreli satır bütün maçı metre moduna çevirmesin
+        is_calibrated = _has_enough_pitch_coords(has_valid_pitch, is_player) and (
+            not has_any_ball or _has_enough_pitch_coords(has_valid_pitch, is_ball)
+        )
+        return has_pitch_players, has_pitch_ball, is_calibrated
 
     # ----------------------------------------------------------------
     def _get_valid_bbox_mask(self, df: pd.DataFrame) -> pd.Series:

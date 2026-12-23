@@ -4,6 +4,7 @@ import sqlite3
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from config import config
 from modules import ball_path as bp
@@ -221,3 +222,46 @@ def test_hires_pass_disables_itself_on_oom():
     det.device = "cpu"
     det.enable_ball_candidates(0.02, 8, hi_imgsz=1600)
     assert det.wants_ball_hires is False
+
+
+def test_rfdetr_top_adaylari_yoloya_eklenir_karo_kaydirilir(monkeypatch):
+    from types import SimpleNamespace
+    from modules import detector as dm
+
+    det = _detector(monkeypatch, enable=True)
+    det.enable_ball_candidates(0.02, 3, hi_stride=2)
+    seen = []
+
+    class _Model:
+        def predict(self, tiles, threshold, include_source_image):
+            seen.append((len(tiles), {t.shape for t in tiles}, tiles[0][0, 0].tolist(), threshold))
+            hit = SimpleNamespace(xyxy=np.array([[10, 20, 20, 30]], float), confidence=np.array([0.5]))
+            none = SimpleNamespace(xyxy=np.zeros((0, 4)), confidence=np.zeros(0))
+            return [none] * (len(tiles) - 1) + [hit]
+
+    det.ball_model = _Model()
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[..., 0] = 7  # BGR mavi -> RGB son kanal
+    monkeypatch.setattr(det, "detect_batch", lambda imgs: [det._parse_result(_result()) for _ in imgs], raising=False)
+    rows = list(dm.iter_frame_detections(((i, frame) for i in range(2)), det, 2, prefetch_batches=0))
+    assert seen == [(8, {(640, 640, 3)}, [0, 0, 7], config.BALL_PATH_RFDETR_CONF)]  # yalnız 0. kare (hi_stride=2)
+    ek = rows[0][2].ball_candidates
+    # YOLO adayları durur; son karonun (1280, 440) kayması eklenir, güven üsle ölçeklenir
+    assert [c["confidence"] for c in ek] == [0.9, 0.25, 0.1]
+    assert ek[1]["bbox"] == [1290.0, 460.0, 1300.0, 470.0]
+    assert [c["confidence"] for c in rows[1][2].ball_candidates] == [0.9, 0.1]
+    assert [d["bbox"] for d in rows[0][2]] == [d["bbox"] for d in rows[1][2]]  # oyuncu/top listesi değişmez
+
+
+def test_rfdetr_top_varsayilan_kapali_ve_agirlik_yoksa_turkce_hata(monkeypatch, tmp_path):
+    import sys
+
+    assert config.BALL_PATH_RFDETR_ENABLED is False
+    det = _detector(monkeypatch, enable=True)
+    monkeypatch.setattr(config, "RFDETR_BALL_MODEL_PATH", str(tmp_path / "top.pth"))
+    with pytest.raises(FileNotFoundError, match="ağırlığı bulunamadı"):
+        det.enable_rfdetr_ball()
+    (tmp_path / "top.pth").write_bytes(b"x")
+    monkeypatch.setitem(sys.modules, "rfdetr", None)
+    with pytest.raises(ImportError, match="pip install rfdetr"):
+        det.enable_rfdetr_ball()

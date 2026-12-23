@@ -34,6 +34,7 @@ from modules.security import validate_model_weight_path
 from modules import nms_guard  # noqa: F401  (NMS süre sınırı kare düşürmesin)
 
 _REAL_YOLO_MODULE = YOLO.__module__
+_BALL_TILE, _BALL_TILE_STRIDE = 640, 480  # RF-DETR top modelinin karo kenarı ve kaydırması (px); kare küçültülmez
 
 
 class _FrameDetections(list):
@@ -137,6 +138,7 @@ class ObjectDetector:
         self._ball_hi_imgsz = 0
         self._ball_hi_stride = 1
         self.wants_ball_hires = False
+        self.ball_model: Any = None  # enable_rfdetr_ball ile yüklenir
 
         raw_targets = target_class_ids if target_class_ids is not None else config.TARGET_CLASS_IDS
         self.target_class_ids = {int(k): str(v) for k, v in raw_targets.items()}
@@ -206,6 +208,54 @@ class ObjectDetector:
             merged = list(getattr(detections[k], "ball_candidates", []))
             merged += [d for d in extra if d["class_name"] == config.BALL_CLASS_NAME]
             detections[k].ball_candidates = self._merge_ball_candidates(merged, self._ball_cand_max)
+
+    def enable_rfdetr_ball(self) -> None:
+        """Karolu RF-DETR top modelini ek aday kaynağı olarak yükler (config.BALL_PATH_RFDETR_ENABLED)."""
+        weights = validate_model_weight_path(
+            config.RFDETR_BALL_MODEL_PATH, enforce_whitelist=False, sha256_config_attr="SECURITY_RFDETR_BALL_MODEL_SHA256"
+        )
+        if not weights.is_file():
+            raise FileNotFoundError(
+                f"RF-DETR top modeli ağırlığı bulunamadı: {weights}. Dosyayı buraya koyun ya da yolunu "
+                "FOOTBALL_RFDETR_BALL_MODEL_PATH ortam değişkeniyle verin."
+            )
+        try:
+            from rfdetr import RFDETRSmall
+        except ImportError as exc:
+            raise ImportError(
+                f"RF-DETR top modeli için 'rfdetr' paketi gerekli ama yüklenemedi ({exc}). Kurulum: pip install rfdetr==1.13.2"
+            ) from exc
+        self.ball_model = RFDETRSmall(
+            pretrain_weights=str(weights), num_classes=1, resolution=_BALL_TILE, device=self.device
+        ).inference(compile=False, dtype=torch.float16 if self.half else torch.float32)
+
+    def add_rfdetr_ball_candidates(self, frame_indices: List[int], frames: List[np.ndarray], detections: List[List[Dict]]) -> None:
+        """`hi_stride`'a denk gelen karelerde RF-DETR top adaylarını (karo karo) YOLO adaylarına ekler."""
+        ball_id = self._ball_class_ids()[0]
+        for f_idx, frame, dets in zip(frame_indices, frames, detections):
+            if f_idx % self._ball_hi_stride:
+                continue
+            ys, xs = (
+                sorted({*range(0, max(n - _BALL_TILE, 0) + 1, _BALL_TILE_STRIDE), max(n - _BALL_TILE, 0)})
+                for n in frame.shape[:2]
+            )
+            origins = [(x, y) for y in ys for x in xs]
+            tiles = [
+                cv2.cvtColor(frame[y:y + _BALL_TILE, x:x + _BALL_TILE], cv2.COLOR_BGR2RGB) for x, y in origins
+            ]
+            results = self.ball_model.predict(tiles, threshold=config.BALL_PATH_RFDETR_CONF, include_source_image=False)
+            merged = list(getattr(dets, "ball_candidates", []))
+            for (x, y), res in zip(origins, results):
+                for box, conf in zip(res.xyxy, res.confidence):
+                    merged.append({
+                        "bbox": [float(box[0]) + x, float(box[1]) + y, float(box[2]) + x, float(box[3]) + y],
+                        "class_id": ball_id,
+                        "class_name": config.BALL_CLASS_NAME,
+                        "confidence": round(float(conf) ** config.BALL_PATH_RFDETR_GAMMA, 4),
+                        "track_id": None,
+                        "team": None,
+                    })
+            dets.ball_candidates = self._merge_ball_candidates(merged, self._ball_cand_max)
 
     # ----------------------------------------------------------------
     def _validate_model_names(self) -> None:
@@ -574,6 +624,8 @@ def iter_frame_detections(
             dets = [detector.detect_frame(images[0])]
         if getattr(detector, "wants_ball_hires", None) is True:
             detector.add_hires_ball_candidates([i for i, _ in batch], images, dets)
+        if getattr(detector, "ball_model", None) is not None:
+            detector.add_rfdetr_ball_candidates([i for i, _ in batch], images, dets)
         return dets
 
     def _emit(batch, detections):
