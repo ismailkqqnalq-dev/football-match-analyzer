@@ -351,14 +351,20 @@ TEAM_CLASSIFIER_BACKFILL_TEAMS = True
 # True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
 # yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
 # model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
-# Varsayılan KAPALI: 40 maçta ortalama doğruluk %82,4 -> %92,9, eski 24 maçta %81,5 -> %92,1. Işığı ortasında
-# değişen maçta zararlı olabilir: p4PBghOqYi0 %100 -> %80. Bu maçlar yöntem seçilirken görüldü; yeni maçlarda
-# sınanmadan açılmasın.
+# Varsayılan KAPALI: 40 maçta ortalama doğruluk %82,4 -> %93,3 (en çok düşüş 6 puan), eski 24 maçta
+# %81,5 -> %92,2 (13 puan). Bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
 TEAM_CLASSIFIER_FINAL_RECLUSTER = False
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
 TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 10  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
 TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 64    # iz başına üst sınır; dolunca örnekler seyreltilir
+# Işık değişimi (gün batımı, projektör, bulut): karelerin ortalama tonu bu kadar farklıysa o kareler ayrı kümelenir.
+# Kanıtı zayıf: ayar yarısında katkısı sıfıra yakın (orada ışığı çok değişen maç yok). Kararı kontrol yarısındaki
+# tek maç verdi (p4PBghOqYi0: %80,0 -> %98,9); bedeli oZr5rOzzJ6w: %66,2 -> %60,0. Bağımsız kanıt yeni sınavda.
+TEAM_CLASSIFIER_LIGHT_CHANGE = 12.0
+TEAM_CLASSIFIER_LIGHT_STRIDE = 25         # kaç karede bir ışık ölçülür
+TEAM_CLASSIFIER_LIGHT_MIN_TRACKS = 8      # daha az iz görülen ışık bölümü ayrı kümelenmez
 # En ağır iki kümenin renk farkı bundan azsa ikisi aynı formadır (ör. güneşte ve gölgede beyaz).
+# Ayar yarısındaki kazancın tamamı tek maçtan (RHz5BwVCTyU).
 TEAM_CLASSIFIER_MIN_KIT_DISTANCE = 6.0
 # True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
 # track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
