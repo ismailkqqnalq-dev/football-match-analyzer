@@ -709,7 +709,8 @@ class TeamClassifier:
                 continue
 
             outfield_dets.append(det)
-            if config.TEAM_CLASSIFIER_FINAL_RECLUSTER:
+            # Takibin yalnız tahmin ettiği kutuda oyuncu görülmedi: rengi arka plandır, ağırlığa da girmez
+            if config.TEAM_CLASSIFIER_FINAL_RECLUSTER and not det.get("is_predicted"):
                 self._collect_final_sample(track_id, frame, det["bbox"])
 
             # --- 1) ÖNBELLEK KONTROLÜ + PERİYODİK YENİLEME / ÇOĞUNLUK OYLAMASI ---
@@ -848,7 +849,8 @@ class TeamClassifier:
     def recluster_teams(self) -> Dict[str, str]:
         """
         Takımları bütün videonun iz renkleriyle bir kez yeniden kurar: iz medyanları, iz uzunluğuyla
-        ağırlıklı K-Means; en ağır iki küme takımdır (koyu olan "Team A"), kalan izler yakın olana gider.
+        ağırlıklı K-Means; en ağır iki küme takımdır, kalan izler yakın olana gider. Koyu olan "Team A"dır;
+        canlı adlarla çoğunlukla ters düşerse adlar değişir (kilitli kaleciler canlı adı taşıyor).
         Kilitli kaleci ve hakem izleri haritaya girmez. Veri yetmezse boş harita döner (canlı etiketler kalır).
         """
         tids = [
@@ -865,6 +867,10 @@ class TeamClassifier:
             heaviest = np.argsort(-np.bincount(km.labels_, weights=weights, minlength=k))[:2]
             centers = km.cluster_centers_[sorted(heaviest, key=lambda c: km.cluster_centers_[c][0])]
             is_b = ((feats[:, None] - centers[None]) ** 2).sum(axis=2).argmin(axis=1)
+            live = self.get_team_map()
+            same = np.array([{"Team A": -1, "Team B": 1}.get(live.get(tid), 0) for tid in tids]) * (2 * is_b - 1)
+            if (same * weights).sum() < 0:
+                is_b = 1 - is_b
             share_b = float(weights[is_b == 1].sum() / weights.sum())
             share = min(share_b, 1.0 - share_b)
             team_map = {str(tid): "Team B" if b else "Team A" for tid, b in zip(tids, is_b)}

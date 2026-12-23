@@ -48,10 +48,51 @@ def test_live_model_merges_teams_but_final_recluster_separates_them(recluster_on
     assert len({live[t] for t in KITS if t != 5}) == 1, "hata yeniden üretilmeli: iki takım tek kümede"
 
     final = clf.recluster_teams()
-    assert [final[str(t)] for t in (1, 2, 3, 4)] == ["Team A"] * 4  # koyu olan Team A
-    assert [final[str(t)] for t in (6, 7, 8, 9, 10)] == ["Team B"] * 5
+    assert _split(final) == ({"1", "2", "3", "4"}, {"6", "7", "8", "9", "10"})
     assert clf.team_separation["status"] == "ok"
     assert clf.get_team_map() == live  # canlı durum değişmez
+
+
+def _split(final):
+    """Turuncu iz hariç iki takım kümesi; adlardan bağımsız, siyah izi içeren önce."""
+    black = final["1"]
+    rest = {t: team for t, team in final.items() if t != "5"}
+    return {t for t, x in rest.items() if x == black}, {t for t, x in rest.items() if x != black}
+
+
+def _clf_with_tones(tones, frames, ghosts=()):
+    """`tones`: iz -> ton özelliği; `ghosts`: her karede takibin yalnız tahmin ettiği izler."""
+    clf = TeamClassifier(n_clusters=2, min_unique_tracks=999)
+    clf.extract_jersey_color = lambda _frame, bbox, tone=None: np.array(tones[bbox[0]], np.float32)
+    for f in range(frames):
+        clf.assign_teams([{"track_id": t, "class_name": "player", "bbox": [t], "is_predicted": t in ghosts}
+                          for t in tones], None)
+    return clf
+
+
+def test_ghost_boxes_do_not_outweigh_a_team_split_into_two_tones(recluster_on):
+    # Kırmızı takım tek küme; siyah takım güneş/gölge diye ikiye bölünüyor (ölçülen merkezler).
+    rng = np.random.default_rng(0)
+    centers = {"red": (32.4, 22.2, 15.6), "sun": (28.1, -11.6, 14.2), "shade": (30.6, -3.0, 6.2)}
+    kit = {t: "red" if t < 5 else "sun" if t < 8 else "shade" for t in range(10)}
+    kit |= {t: "sun" if t % 2 else "shade" for t in range(100, 108)}  # tahmin kutuları: arka plan rengi
+    tones = {t: np.add(centers[k], rng.normal(0, 0.5, 3)) for t, k in kit.items()}
+    clf = _clf_with_tones(tones, 40, ghosts=range(100, 108))
+    final = clf.recluster_teams()
+    red = {final[str(t)] for t in range(5)}
+    assert len(red) == 1 and red.isdisjoint(final[str(t)] for t in range(5, 10))
+    assert not {str(t) for t in range(100, 108)} & set(final)
+
+
+def test_final_names_follow_live_names_when_order_is_reversed(recluster_on):
+    tones = {t: (10.0 + 0.1 * t, 0.0, 0.0) if t < 5 else (40.0 + 0.1 * t, 0.0, 0.0) for t in range(10)}
+    clf = _clf_with_tones(tones, 5)
+    assert {t for t, x in clf.recluster_teams().items() if x == "Team A"} == set("01234")  # canlı ad yok: koyu = A
+    clf.team_assignment = {t: "Team B" if t < 5 else "Team A" for t in range(9)} | {9: "Team B"}
+    clf._locked_gk_tracks.add(77)
+    clf.team_assignment[77] = "Team B"
+    assert {t for t, x in clf.recluster_teams().items() if x == "Team B"} == set("01234")
+    assert clf.team_assignment[77] == "Team B"
 
 
 def test_two_clean_teams_without_outlier_stay_separated(recluster_on):
@@ -164,10 +205,10 @@ def _run_main(tmp_path, monkeypatch, flush_interval, extra=()):
 def test_main_final_teams_reach_csv_summary_and_video(tmp_path, monkeypatch, recluster_on, flush_interval):
     df, summary, drawn = _run_main(tmp_path, monkeypatch, flush_interval)
     teams = df.groupby("track_id").team.agg(lambda s: "/".join(sorted(set(s))))
-    assert set(teams[[1, 2, 3, 4]]) == {"Team A"} and set(teams[[6, 7, 8, 9, 10]]) == {"Team B"}
+    assert _split({str(t): x for t, x in teams.items()}) == ({"1", "2", "3", "4"}, {"6", "7", "8", "9", "10"})
     assert summary["team_separation"]["status"] == "ok"
     assert len(drawn) == N_FRAMES
-    assert all(d[1] == "Team A" and d[10] == "Team B" for d in drawn)
+    assert all(d[1] == teams[1] and d[10] == teams[10] for d in drawn)
 
 
 def test_setting_is_off_by_default_and_off_path_is_untouched(tmp_path, monkeypatch):

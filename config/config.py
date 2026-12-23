@@ -327,11 +327,11 @@ TEAM_CLASSIFIER_BACKFILL_TEAMS = True
 # True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
 # yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
 # model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
-# Varsayılan KAPALI: 24 maçta ortalama doğruluk %81,5 -> %86,5 ama 10 maç düştü (en çok 10 puan) ve
+# Varsayılan KAPALI: 24 maçta ortalama doğruluk %81,5 -> %88,0 ama 10 maç düştü (en çok 17 puan) ve
 # bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
 TEAM_CLASSIFIER_FINAL_RECLUSTER = False
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
-TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 20  # iz başına kaç gözlemde bir renk örneği alınır
+TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 20  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
 TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 32    # iz başına üst sınır; dolunca örnekler seyreltilir
 # Küçük takımın oyuncu-kare payı bunun altındaysa "takımlar ayrılamadı" uyarısı verilir.
 # 24 maçta canlı modelin payı 4 bozuk maçta 0.09-0.21, diğer 20 maçta en az 0.31. Karışık ama dengeli kümeyi yakalamaz.
