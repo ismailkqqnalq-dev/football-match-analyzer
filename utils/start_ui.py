@@ -46,10 +46,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="SahaLens yerel web arayüzünü başlatır.")
     parser.add_argument("--no-browser", action="store_true", help="Tarayıcıyı otomatik açma.")
     parser.add_argument("--port", type=int, default=0, help="Port (varsayılan: boş bir port).")
+    parser.add_argument(
+        "--pitch-keypoint-source", choices=["yolo_pose", "rfdetr"], default=None,
+        help="Saha modeli: 'yolo_pose' (eski) veya 'rfdetr' (v7); verilmezse config ayarı geçerlidir.",
+    )
     args = parser.parse_args(argv)
 
     os.environ["FOOTBALL_API_KEY"] = secrets.token_urlsafe(32)
     os.environ["FOOTBALL_LOCAL_UI"] = "1"
+    if args.pitch_keypoint_source:
+        os.environ["FOOTBALL_PITCH_KEYPOINT_SOURCE"] = args.pitch_keypoint_source
     os.environ.setdefault(
         "YOLO_CONFIG_DIR", os.path.join(os.path.expanduser("~"), ".cache", "ultralytics_cfg")
     )

@@ -45,6 +45,7 @@ from modules.pitch_calibrator import (
     HomographyLogWriter,
     HybridPitchCalibrator,
 )
+from modules.pitch_keypoint_runner import prepare_pitch_keypoints
 from modules.rfdetr_pitch_calibrator import RFDETRPitchCalibrator
 from modules.data_exporter import DataExporter
 from modules.match_analytics import MatchAnalyzer
@@ -137,9 +138,9 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--pitch-keypoint-source",
-        choices=["yolo_pose", "rfdetr_json"],
+        choices=["yolo_pose", "rfdetr", "rfdetr_json"],
         default=None,
-        help="Otomatik saha kalibrasyon anahtar nokta kaynağı: 'yolo_pose' (varsayılan) veya 'rfdetr_json'"
+        help="Otomatik saha kalibrasyon anahtar nokta kaynağı: 'yolo_pose' (varsayılan), 'rfdetr' (v7 noktalarını kendisi üretir) veya 'rfdetr_json' (hazır JSON)"
     )
     parser.add_argument(
         "--pitch-keypoints-json",
@@ -193,6 +194,9 @@ def main():
     print("=" * 60)
     print("FUTBOL MAÇ ANALİZ SİSTEMİ - Adım 1-8 Pipeline (90 Dk Ölçeklenebilir & Sahne Kesmesi Korumalı)")
     print("=" * 60)
+
+    # RF-DETR saha noktaları (seçiliyse), ekran kartı boşken yani dedektörden önce üretilir
+    pitch_run = prepare_pitch_keypoints(args, export_dir)
 
     # --- Adım 2 için: YOLO dedektörünü bir kere yükle ---
     use_rfdetr_players = getattr(args, "player_detector", "yolo") == "rfdetr"
@@ -505,6 +509,8 @@ def main():
                 print(f"[Kalibrasyon] Kare bazında kalibrasyon kaydı: {homography_log.path}")
             if hybrid_calibrator is not None:
                 cal_summary = hybrid_calibrator.summary()
+                if pitch_run is not None:
+                    cal_summary["pitch_model"] = pitch_run.summary(cal_summary["stats"])
                 cal_summary_path = os.path.join(
                     export_dir, config.EXPORT_CALIBRATION_SUMMARY_FILENAME
                 )
@@ -521,7 +527,7 @@ def main():
                 manifest_path = write_model_manifest(
                     export_dir=export_dir,
                     detector_path=getattr(detector, "model_path", config.YOLO_MODEL_PATH),
-                    pitch_model_path=resolve_pitch_model_path(pitch_keypoint_source),
+                    pitch_model_path=(pitch_run and pitch_run.weights_path) or resolve_pitch_model_path(pitch_keypoint_source),
                     pitch_used=hybrid_calibrator is not None,
                     extra={
                         "tracker": args.tracker,
@@ -679,6 +685,8 @@ def main():
                 exporter.close()
 
     print("\nİşlem tamamlandı!")
+    if pitch_run is not None:
+        pitch_run.print_summary(hybrid_calibrator.stats if hybrid_calibrator is not None else None)
     if output_video_path:
         print(f"Çıktı videosu şurada: {output_video_path}")
     print(f"Dışa aktarılan veriler şurada: {export_dir}")
