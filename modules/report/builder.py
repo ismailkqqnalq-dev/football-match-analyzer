@@ -21,6 +21,7 @@ _TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templ
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _FORMATION_FILENAME = "formation_phases.json"
 _ZONE_FILENAME = "zone_summary.json"
+TRUST_SUMMARY_FILENAME = "trust_summary.json"
 
 
 def _strip_urls(obj: Any) -> Any:
@@ -441,5 +442,9 @@ def build_match_report(
         os.makedirs(parent, exist_ok=True)
     with open(out_file, "w", encoding="utf-8") as fh:
         fh.write(final_html)
+
+    # web arayüzünün sonuç sayfası, rapordaki güven uyarısının aynısını buradan okur
+    with open(os.path.join(run_dir, TRUST_SUMMARY_FILENAME), "w", encoding="utf-8") as fh:
+        json.dump(payload["trust"] or {}, fh, ensure_ascii=False)
 
     return out_file
