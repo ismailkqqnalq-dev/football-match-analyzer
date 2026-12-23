@@ -10,6 +10,8 @@ from pathlib import Path
 import subprocess
 from typing import Optional, Sequence
 
+import cv2
+
 from config import config
 from modules.security import SecurityViolationError, resolve_safe_path
 
@@ -18,6 +20,18 @@ _UTILS_DIR = Path(__file__).resolve().parents[1] / "utils"
 
 class RfdetrRunError(RuntimeError):
     """RF-DETR alt süreci kullanılabilir bir çıktı üretemedi."""
+
+
+def _timeout_sec(video_path: str, max_frames: Optional[int]) -> Optional[float]:
+    """Video süresiyle orantılı zaman sınırı (sn); süre okunamıyorsa sınır yok."""
+    cap = cv2.VideoCapture(video_path)
+    fps, frames = cap.get(cv2.CAP_PROP_FPS), cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    cap.release()
+    if fps <= 0 or frames <= 0:
+        return None
+    if max_frames:
+        frames = min(frames, max_frames)
+    return config.RFDETR_TIMEOUT_BASE_SEC + config.RFDETR_TIMEOUT_VIDEO_FACTOR * frames / fps
 
 
 def run_rfdetr_script(
@@ -44,14 +58,18 @@ def run_rfdetr_script(
     ]
     if max_frames:
         cmd += ["--max-frames", str(max_frames)]
+    timeout = _timeout_sec(os.path.abspath(video_path), max_frames)
     try:
+        # stdout bağlanmaz: betiğin ilerleme satırları doğrudan ekrana düşer
         res = subprocess.run(
-            cmd, env={**os.environ, "PYTHONUTF8": "1"}, shell=False, check=False,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cmd, env={**os.environ, "PYTHONUTF8": "1"}, shell=False, check=False, timeout=timeout,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
         )
+    except subprocess.TimeoutExpired as exc:
+        raise RfdetrRunError(f"RF-DETR süreci {timeout / 60:.0f} dakikalık sınırı aştı, durduruldu") from exc
     except OSError as exc:
         raise RfdetrRunError(f"RF-DETR süreci başlatılamadı: {exc}") from exc
     if res.returncode != 0:
-        lines = (res.stderr or res.stdout or "").strip().splitlines()
+        lines = (res.stderr or "").strip().splitlines()
         raise RfdetrRunError(f"RF-DETR süreci çöktü (kod {res.returncode}): {lines[-1] if lines else 'çıktı yok'}")
     return str(weights)

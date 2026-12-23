@@ -33,6 +33,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from config import config  # noqa: E402
+from utils.rfdetr_video import SampledFrames  # noqa: E402
 
 NUM_KEYPOINTS = 19
 NUM_CLASSES = 1
@@ -185,8 +186,6 @@ def extract_video_keypoints(
     Videoyu okur, her `step` karede bir RF-DETR 19-nokta çıkarımı yapar ve
     sonuçları `output_path` JSON dosyasına yazar.
     """
-    import cv2
-
     step = max(1, int(step))
     video_str = os.fspath(video_path)
     if not video_str or not os.path.isfile(video_str):
@@ -210,37 +209,16 @@ def extract_video_keypoints(
 
     predict_fn = predictor_fn or predict_frame_keypoints
 
-    cap = cv2.VideoCapture(video_str)
-    if not cap.isOpened():
-        raise IOError(f"Video açılamadı: {video_str}")
-
+    reader = SampledFrames(video_str, step, max_frames, "Saha Modeli")
     frames_out: Dict[str, list] = {}
     t0 = time.time()
-    frame_idx = 0
-    sampled = 0
-    try:
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-
-        while True:
-            if max_frames is not None and frame_idx >= int(max_frames):
-                break
-            if not cap.grab():
-                break
-            if frame_idx % step == 0:
-                ok, frame = cap.retrieve()
-                if not ok or frame is None:
-                    break
-                if width <= 0 or height <= 0:
-                    height, width = int(frame.shape[0]), int(frame.shape[1])
-                sampled += 1
-                kps = predict_fn(model, frame, det_threshold)
-                if kps is not None:
-                    frames_out[str(frame_idx)] = kps
-            frame_idx += 1
-    finally:
-        cap.release()
+    width, height = reader.width, reader.height
+    for frame_idx, frame in reader:
+        if width <= 0 or height <= 0:
+            height, width = int(frame.shape[0]), int(frame.shape[1])
+        kps = predict_fn(model, frame, det_threshold)
+        if kps is not None:
+            frames_out[str(frame_idx)] = kps
 
     elapsed_sec = round(time.time() - t0, 2)
     payload: Dict[str, Any] = {
@@ -249,10 +227,10 @@ def extract_video_keypoints(
         "video": os.path.basename(video_str),
         "frame_width": width,
         "frame_height": height,
-        "fps": round(fps, 3),
+        "fps": round(reader.fps, 3),
         "step": step,
-        "total_frames": frame_idx,
-        "sampled_frames": sampled,
+        "total_frames": reader.total_frames,
+        "sampled_frames": reader.sampled,
         "detected_frames": len(frames_out),
         "device": resolved_device,
         "model_filename": model_filename,

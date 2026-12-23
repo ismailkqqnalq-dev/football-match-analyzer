@@ -42,7 +42,7 @@ class BallModelRun:
             "requested": "rfdetr",
             "used": "yolo" if self.error else "yolo+rfdetr",
             "fallback_reason": self.error or None,
-            **{k: self.meta.get(k) for k in ("model_sha256", "sampled_frames", "detected_frames", "elapsed_sec")},
+            **{k: self.meta.get(k) for k in ("model_sha256", "sampled_frames", "detected_frames", "tiles_per_sample", "elapsed_sec")},
         }
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(summary, fh, ensure_ascii=False, indent=2)
@@ -76,7 +76,7 @@ def prepare_ball_candidates(args: Any, export_dir: str) -> Optional[BallModelRun
         return None
     frame_step = max(1, int(args.frame_step))
     output = Path(export_dir).resolve() / OUTPUT_FILENAME
-    print("[Top Modeli] RF-DETR (v4b) top adayları üretiliyor; uzun videoda bu adım saatler sürebilir...", flush=True)
+    print("[Top Modeli] RF-DETR (v4b) top adayları üretiliyor; 90 dakikalık maçta yaklaşık 1,5 saat sürer...", flush=True)
     try:
         weights = run_rfdetr_script(
             "ball_candidates_rfdetr.py", args.input, output, config.RFDETR_BALL_MODEL_PATH,

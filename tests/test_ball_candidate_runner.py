@@ -14,6 +14,7 @@ from config import config
 from modules import ball_candidate_runner as runner
 from modules.ball_path import SUMMARY_FILENAME
 from utils import ball_candidates_rfdetr as script
+from utils import rfdetr_video
 
 ROW = [10.0, 20.0, 20.0, 30.0, 0.5]
 GOOD = json.dumps({"sampled_frames": 2, "detected_frames": 2, "model_sha256": "ab", "frames": {"0": [ROW], "12": [ROW, ROW]}})
@@ -123,25 +124,77 @@ def test_default_is_off():
     assert config.BALL_PATH_RFDETR_ENABLED is False
 
 
-def test_script_tiles_and_offsets(tmp_path):
+def test_timeout_stops_and_falls_back(env, capsys, monkeypatch):
+    video = _video(env.tmp / "v.mp4", 50)
+    seen = []
+
+    def _run(cmd, **kwargs):
+        seen.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", _run)
+    for extra, seconds in (([], 2.0), (["--max-frames", "25"], 1.0)):  # sınır işlenecek video süresiyle orantılı
+        run = _prepare(env, "--input", str(video), *extra)
+        assert seen[-1] == pytest.approx(config.RFDETR_TIMEOUT_BASE_SEC + config.RFDETR_TIMEOUT_VIDEO_FACTOR * seconds)
+        assert "sınırı aştı" in run.error and "[UYARI]" in capsys.readouterr().out
+
+
+def _video(path, n_frames, size=(64, 48), color=(0, 0, 0)):
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 25, size)
+    for _ in range(n_frames):
+        out.write(np.full((size[1], size[0], 3), color, np.uint8))
+    out.release()
+    return path
+
+
+def test_script_full_and_rescan_samples(tmp_path):
     seen = []
 
     class _Model:
-        def predict(self, tiles, threshold, include_source_image):
-            seen.append((len(tiles), {t.shape for t in tiles}, threshold))
+        def predict(self, batch, threshold, include_source_image):
+            assert batch.shape[1:] == (3, 640, 640) and threshold == 0.03
+            assert batch[:, 0].mean() > 0.9 and batch[:, 2].mean() < 0.1  # BGR kare RGB'ye çevrildi, 0-1 arası
+            seen.append(len(batch))
             none = SimpleNamespace(xyxy=np.zeros((0, 4)), confidence=np.zeros(0))
-            hit = SimpleNamespace(xyxy=np.array([ROW[:4]]), confidence=np.array([0.5]))
-            return [none] * (len(tiles) - 1) + [hit]
+            hit = SimpleNamespace(xyxy=np.array([[300.0, 300.0, 310.0, 310.0]]), confidence=np.array([0.5]))
+            full = [none] * 7 + [hit]
+            return [hit] + full if len(seen) == 4 else full + [hit] * (len(batch) - 8)  # son partide tek karo önde
 
-    video = tmp_path / "v.mp4"
-    out = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 25, (1920, 1080))
-    for _ in range(5):
-        out.write(np.zeros((1080, 1920, 3), np.uint8))
-    out.release()
-    payload = script.extract(video, tmp_path / "o.json", _Model(), 2, 0.03, max_frames=4)
-    assert seen == [(8, {(640, 640, 3)}, 0.03)] * 2
-    # son karo (1280, 440): kutular kare pikseline kaydırılır
-    assert payload["frames"] == {k: [[1290.0, 460.0, 1300.0, 470.0, 0.5]] for k in ("0", "2")}
+    video = _video(tmp_path / "v.mp4", 13, (1920, 1080), color=(0, 0, 255))
+    payload = script.extract(video, tmp_path / "o.json", _Model(), 2, 0.03, max_frames=12)
+    # 0: tam | 4: tam | 8: tam + 2'nin tek karosu | son parti: 6'nın karosu + sağ komşusuz 10 (tam)
+    assert seen == [8, 8, 9, 9]
+    assert payload["tiles_per_sample"] == round(34 / 6, 2) and payload["sampled_frames"] == 6
+    assert set(payload["frames"]) == {"0", "2", "4", "6", "8", "10"}
+    assert payload["frames"]["0"] == payload["frames"]["2"] == [[1580.0, 740.0, 1590.0, 750.0, 0.5]]
+    assert json.loads((tmp_path / "o.json").read_text(encoding="utf-8")) == payload
+
+
+def test_tiles_to_rescan_uses_tile_of_top_candidates():
+    def row(x, conf, tile):
+        return [x, 10.0, x + 9, 19.0, conf, tile]
+
+    weak = [row(100.0 * i, 0.1 - i / 100, (960, 440)) for i in range(1, 9)]
+    left = [row(700.0, 0.4, (480, 0)), row(702.0, 0.6, (0, 0))]  # aynı top iki karoda: güvenli olan karo
+    assert script.tiles_to_rescan([], []) == []
+    assert script.tiles_to_rescan(left, weak[:1]) == [(0, 0), (960, 440)]
+    far = [row(50.0 * i, 0.9, (0, 0)) for i in range(script.TRACK_CANDS)] + [row(900.0, 0.05, (1280, 0))]
+    assert script.tiles_to_rescan(far) == [(0, 0)]  # sınırın dışında kalan zayıf aday karo açtırmaz
+
+
+def test_sampled_frames_order_error_and_early_stop(tmp_path, capsys, monkeypatch):
+    video = _video(tmp_path / "v.mp4", 20)
+    monkeypatch.setattr(rfdetr_video, "PROGRESS_SEC", 0.0)
+    reader = rfdetr_video.SampledFrames(video, 3, max_frames=10, label="Deneme")
+    assert [i for i, _ in reader] == [0, 3, 6, 9]
+    assert (reader.total_frames, reader.sampled) == (10, 4)
+    assert "[Deneme] %100" in capsys.readouterr().out
+    for _ in rfdetr_video.SampledFrames(video, 1):  # yarıda bırakınca çözücü iş parçacığı asılı kalmaz
+        break
+    reader = rfdetr_video.SampledFrames(video, 1)
+    reader._cap = SimpleNamespace(grab=lambda: 1 / 0, release=lambda: None)
+    with pytest.raises(ZeroDivisionError):
+        list(reader)
 
 
 def test_script_missing_weights_returns_error(tmp_path, capsys, monkeypatch):

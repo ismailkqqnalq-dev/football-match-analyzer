@@ -111,7 +111,10 @@ PITCH_KEYPOINT_MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi
 RFDETR_PITCH_MODEL_PATH = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_PATH") or ""
 RFDETR_PITCH_LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_rfdetr_v7.pth")  # "rfdetr" kaynağının ağırlığı (yalnız models/ içinden)
 RFDETR_PYTHON_PATH = os.environ.get("FOOTBALL_RFDETR_PYTHON") or r"C:\football_data\venvs\rfdetr\Scripts\python.exe"
-PITCH_RFDETR_STEP = 5  # "rfdetr" kaynağı her N karede bir nokta üretir
+# RF-DETR ön geçişlerinin (saha, top) zaman sınırı: taban + çarpan x video süresi; aşılırsa eski modele dönülür
+RFDETR_TIMEOUT_BASE_SEC = 600.0
+RFDETR_TIMEOUT_VIDEO_FACTOR = 4.0
+PITCH_RFDETR_STEP = 20  # "rfdetr" kaynağı her N karede bir nokta üretir; yenileme aralığını (40) bölmeli, 40 ise 2. maçta bozdu
 # "yolo_pose" (varsayılan) | "rfdetr" (v7 noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON)
 PITCH_KEYPOINT_SOURCE = os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") or "yolo_pose"
 PITCH_KEYPOINT_JSON_PATH = os.environ.get("FOOTBALL_PITCH_KEYPOINT_JSON_PATH") or ""

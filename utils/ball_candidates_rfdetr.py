@@ -13,16 +13,16 @@ from pathlib import Path
 import sys
 import time
 
-import cv2
-
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from config import config  # noqa: E402
 from utils.pitch_keypoints_rfdetr import _positive_int, resolve_device, validate_rfdetr_weights  # noqa: E402
+from utils.rfdetr_video import SampledFrames  # noqa: E402
 
 TILE, TILE_STRIDE = 640, 480
+TRACK_CANDS = 5  # ara örnekte, komşu tam örnek başına karosu yeniden taranan en güvenli aday sayısı
 
 
 def tile_origins(height, width):
@@ -34,47 +34,85 @@ def tile_origins(height, width):
 
 
 def load_ball_model(weights, device):
+    import torch
     from rfdetr import RFDETRSmall
 
-    # Tam duyarlık (fp32): fp16 yaklaşık 2 kat hızlı ama adayların ~%3'ünü değiştiriyor
+    # fp16: mac3'te seçilen top yolu ve etiket puanı fp32 ile aynı, süre ~2,3 kat kısa
     return RFDETRSmall(
         pretrain_weights=str(weights), num_classes=1, resolution=TILE, device=device
-    ).inference(compile=False)
+    ).inference(compile=False, dtype=torch.float16 if device.startswith("cuda") else torch.float32)
 
 
-def predict_frame(model, frame, conf_threshold):
-    """Tek karenin tüm karolarından [x1, y1, x2, y2, ham güven] adayları (kare pikseli)."""
-    origins = tile_origins(*frame.shape[:2])
-    tiles = [cv2.cvtColor(frame[y:y + TILE, x:x + TILE], cv2.COLOR_BGR2RGB) for x, y in origins]
-    results = model.predict(tiles, threshold=conf_threshold, include_source_image=False)
-    return [
-        [round(float(v), 4) for v in (box[0] + x, box[1] + y, box[2] + x, box[3] + y)] + [round(float(conf), 6)]
-        for (x, y), res in zip(origins, results)
-        for box, conf in zip(res.xyxy, res.confidence)
-    ]
+def predict_tiles(model, jobs, conf_threshold, device="cpu"):
+    """jobs: [(kare, karolar)] -> iş başına [x1, y1, x2, y2, ham güven, karo] satırları (kare pikseli)."""
+    import torch
+
+    rows, crops, owners = [[] for _ in jobs], [], []
+    for n, (frame, origins) in enumerate(jobs):
+        image = torch.from_numpy(frame).to(device)
+        crops += [image[y:y + TILE, x:x + TILE] for x, y in origins]
+        owners += [(n, origin) for origin in origins]
+    if not crops:
+        return rows
+    batch = torch.stack(crops).flip(-1).permute(0, 3, 1, 2).float().div(255)  # BGR -> RGB, 0-1
+    results = model.predict(batch, threshold=conf_threshold, include_source_image=False)
+    for (n, (x, y)), res in zip(owners, results):
+        for box, conf in zip(res.xyxy, res.confidence):
+            corners = (box[0] + x, box[1] + y, box[2] + x, box[3] + y)
+            rows[n].append([*(round(float(v), 4) for v in corners), round(float(conf), 6), (x, y)])
+    return rows
 
 
-def extract(video, output, model, step, conf_threshold, max_frames=None, **meta):
-    cap = cv2.VideoCapture(str(video))
-    if not cap.isOpened():
-        raise OSError(f"Video açılamadı: {video}")
-    frames, idx, sampled, start = {}, 0, 0, time.time()
-    while (max_frames is None or idx < max_frames) and cap.grab():
-        if idx % step == 0:
-            ok, frame = cap.retrieve()
-            if not ok:
+def tiles_to_rescan(*neighbours):
+    """Komşu örneklerin en güvenli TRACK_CANDS farklı adayının bulunduğu karolar."""
+    chosen = set()
+    for rows in neighbours:
+        kept = []
+        for r in sorted(rows, key=lambda r: -r[4]):
+            if len(kept) == TRACK_CANDS:
                 break
-            sampled += 1
-            rows = predict_frame(model, frame, conf_threshold)
-            if rows:
-                frames[str(idx)] = rows
-        idx += 1
-    cap.release()
-    if not sampled:
+            if all(abs(r[0] - k[0]) + abs(r[1] - k[1]) > 8 for k in kept):  # örtüşen karolarda aynı top
+                kept.append(r)
+                chosen.add(r[5])
+    return sorted(chosen)
+
+
+def extract(video, output, model, step, conf_threshold, max_frames=None, device="cpu", **meta):
+    """Örneklerin biri tüm karolarda, sonraki yalnız iki yanındaki örneklerde aday bulunan karolarda taranır.
+
+    Ara örnek, iki komşusu bilinince, bir sonraki tam örnekle aynı partide işlenir.
+    """
+    start = time.time()
+    reader = SampledFrames(video, step, max_frames, "Top Modeli")
+    origins = tile_origins(reader.height, reader.width)
+    found, n_tiles = {}, 0
+    ready, waiting, previous = None, None, []
+
+    def run(jobs):
+        nonlocal n_tiles
+        jobs = [job for job in jobs if job]
+        n_tiles += sum(len(tiles) for _, _, tiles in jobs)
+        rows = predict_tiles(model, [(frame, tiles) for _, frame, tiles in jobs], conf_threshold, device)
+        found.update(zip((idx for idx, _, _ in jobs), rows))
+
+    for n, (idx, frame) in enumerate(reader):
+        if n % 2:
+            waiting = (idx, frame)
+            continue
+        run([(idx, frame, origins), ready])
+        ready = None
+        if waiting:
+            ready = (*waiting, tiles_to_rescan(previous, found[idx]))
+            waiting = None
+        previous = found[idx]
+    run([ready, (*waiting, origins) if waiting else None])  # son örneğin sağında komşu yoksa tam tara
+    if not reader.sampled:
         raise OSError(f"Videodan hiç kare okunamadı: {video}")
+    frames = {str(k): [r[:5] for r in found[k]] for k in sorted(found) if found[k]}
     payload = {
-        "step": step, "total_frames": idx, "sampled_frames": sampled, "detected_frames": len(frames),
-        "elapsed_sec": round(time.time() - start, 2), **meta, "frames": frames,
+        "step": step, "total_frames": reader.total_frames, "sampled_frames": reader.sampled,
+        "detected_frames": len(frames), "tiles_per_sample": round(n_tiles / reader.sampled, 2),
+        "elapsed_sec": round(time.time() - start, 2), "device": device, **meta, "frames": frames,
     }
     with open(output, "w", encoding="utf-8") as fh:
         json.dump(payload, fh)
