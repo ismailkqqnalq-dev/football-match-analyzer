@@ -63,8 +63,8 @@ class PitchModelRun:
             print(f"[Saha Modeli] UYARI: RF-DETR istendi ama kullanılamadı: {self.error}")
 
 
-def generate_pitch_keypoints(video_path: str, export_dir: str, max_frames: Optional[int] = None) -> PitchModelRun:
-    """Saha noktalarını alt süreçte üretip doğrular; her türlü başarısızlıkta `PitchKeypointError` verir."""
+def _resolve_runtime():
+    """(python_exe, ağırlık) döndürür; biri yoksa `PitchKeypointError` verir."""
     python_exe = config.RFDETR_PYTHON_PATH
     if not os.path.isabs(python_exe) or not os.path.isfile(python_exe):
         raise PitchKeypointError(f"RF-DETR ortamının Python'u bulunamadı: {python_exe!r} (FOOTBALL_RFDETR_PYTHON)")
@@ -74,7 +74,24 @@ def generate_pitch_keypoints(video_path: str, export_dir: str, max_frames: Optio
         )
     except (SecurityViolationError, FileNotFoundError) as exc:
         raise PitchKeypointError(f"RF-DETR saha ağırlığı kullanılamıyor (models/ içinde olmalı): {exc}") from exc
+    return python_exe, weights
 
+
+def rfdetr_unavailable_reason() -> Optional[str]:
+    """Web arayüzü için: RF-DETR kullanılamıyorsa dosya yolu içermeyen kısa neden, kullanılabiliyorsa None."""
+    try:
+        _resolve_runtime()
+    except PitchKeypointError as exc:
+        if "Python'u" in str(exc):
+            return "İyi saha modelinin çalışma ortamı bu bilgisayarda kurulu değil."
+        return (f"İyi saha modelinin ağırlığı yok: models/{os.path.basename(config.RFDETR_PITCH_LOCAL_MODEL_PATH)} "
+                "dosyası gerekiyor.")
+    return None
+
+
+def generate_pitch_keypoints(video_path: str, export_dir: str, max_frames: Optional[int] = None) -> PitchModelRun:
+    """Saha noktalarını alt süreçte üretip doğrular; her türlü başarısızlıkta `PitchKeypointError` verir."""
+    python_exe, weights = _resolve_runtime()
     output = Path(export_dir).resolve() / OUTPUT_FILENAME
     output.unlink(missing_ok=True)  # önceki koşunun noktaları yanlışlıkla kullanılmasın
     cmd = [

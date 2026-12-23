@@ -65,7 +65,7 @@ def build_model_manifest(
     pitch_p = (
         pitch_model_path
         if pitch_model_path is not None
-        else getattr(config, "PITCH_KEYPOINT_MODEL_PATH", None)
+        else resolve_pitch_model_path((extra or {}).get("pitch_keypoint_source", "yolo_pose"))
     )
     manifest: Dict[str, Any] = {
         "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

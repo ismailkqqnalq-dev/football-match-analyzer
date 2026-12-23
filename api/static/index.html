@@ -19,6 +19,8 @@
   .sec { background: #2a4635; }
   progress { width: 100%; height: 18px; }
   input[type=password], input[type=text] { width: 100%; padding: 10px; box-sizing: border-box; border-radius: 6px; border: 1px solid #4f8a63; background: #0f1b14; color: #eef3ef; }
+  .warn { background: #4a3b12; color: #ffe9b0; border-radius: 8px; padding: 12px; margin: 12px 0; }
+  .warn ul { margin: 4px 0 0; padding-left: 18px; }
   .err { background: #5a1f1f; color: #ffd6d6; }
   .hidden { display: none; }
   small { color: #9db3a4; }
@@ -43,6 +45,10 @@
     <strong>Analiz hızı</strong>
     <label><input type="radio" name="speed" value="1" checked> Normal <small>(daha hassas, daha yavaş)</small></label>
     <label><input type="radio" name="speed" value="2"> Hızlı <small>(yaklaşık 2 kat hızlı, biraz daha az ayrıntı)</small></label>
+    <strong>Saha modeli</strong>
+    <label><input type="radio" name="pitch" value="default" checked> Hızlı</label>
+    <label><input type="radio" name="pitch" value="rfdetr" id="pitchRf"> Daha doğru saha konumu <small>(daha uzun sürer)</small></label>
+    <p><small id="pitchWhy" class="hidden"></small></p>
     <button id="startBtn" disabled>Analizi Başlat</button>
   </div>
 
@@ -53,6 +59,7 @@
 
   <div class="card hidden" id="resultCard">
     <strong>Analiz tamamlandı</strong><br>
+    <div id="trustBox" class="warn hidden"><strong>Sayılara güvenmeden önce</strong><ul id="trustList"></ul></div>
     <div id="links"></div>
   </div>
 
@@ -66,6 +73,11 @@
   var file = null, busy = false;
 
   if (!apiKey) { $('keyBox').classList.remove('hidden'); }
+  var noRf = document.querySelector('meta[name="rfdetr-unavailable"]');
+  if (noRf) {
+    $('pitchRf').disabled = true;
+    $('pitchWhy').textContent = noRf.getAttribute('content'); $('pitchWhy').classList.remove('hidden');
+  }
   function key() { return apiKey || $('keyInput').value.trim(); }
 
   function showError(msg) {
@@ -96,6 +108,7 @@
     if (status === 413) return 'Video çok büyük. Daha kısa ya da daha küçük bir video seçin.';
     if (status === 429) return 'Şu an çok yoğunuz (kuyruk dolu ya da çok sık denendi). Biraz bekleyip tekrar deneyin.';
     if (status === 400) return 'Bu dosya geçerli bir video değil ya da desteklenmiyor.' + (typeof detail === 'string' && detail ? ' (' + detail + ')' : '');
+    if (status === 409 && detail) return detail;
     if (status === 401 || status === 503) return 'Erişim anahtarı geçersiz ya da eksik.';
     return 'Beklenmeyen bir hata oluştu (kod ' + status + ').';
   }
@@ -113,6 +126,7 @@
     var fd = new FormData();
     fd.append('file', file);
     fd.append('frame_step', speed);
+    fd.append('pitch_model', document.querySelector('input[name="pitch"]:checked').value);
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/v1/jobs');
     xhr.setRequestHeader('X-API-Key', key());
@@ -178,7 +192,30 @@
       .catch(function () { if (win) win.close(); showError('Dosya indirilemedi: ' + name); });
   }
 
+  function getJson(jobId, name, artifacts) {
+    if (artifacts.indexOf(name) < 0) return Promise.resolve({});
+    return fetch('/api/v1/jobs/' + encodeURIComponent(jobId) + '/artifacts/' + name, { headers: { 'X-API-Key': key() } })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .catch(function () { return {}; });
+  }
+
+  // Rapordaki güven uyarıları (aynı hesap) ve iyi saha modeli istenip eskisine dönüldüyse onun notu
+  function showTrust(jobId, artifacts) {
+    $('trustBox').classList.add('hidden'); $('trustList').textContent = '';
+    Promise.all([getJson(jobId, 'calibration_summary.json', artifacts), getJson(jobId, 'trust_summary.json', artifacts)])
+      .then(function (res) {
+        var texts = (res[1].warnings || []).map(function (w) { return w.text; });
+        var pm = res[0].pitch_model;
+        if (pm && pm.used !== pm.requested) texts.unshift('Daha doğru saha modeli çalıştırılamadı; bu analiz eski saha modeliyle yapıldı.');
+        texts.forEach(function (t) {
+          var li = document.createElement('li'); li.textContent = t; $('trustList').appendChild(li);
+        });
+        if (texts.length) $('trustBox').classList.remove('hidden');
+      });
+  }
+
   function done(jobId, artifacts) {
+    showTrust(jobId, artifacts);
     $('progressCard').classList.add('hidden');
     var box = $('links'); box.textContent = '';
     Object.keys(LABELS).forEach(function (name) {

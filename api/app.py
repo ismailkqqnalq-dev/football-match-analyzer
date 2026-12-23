@@ -38,6 +38,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from config import config
+from modules.pitch_keypoint_runner import rfdetr_unavailable_reason
 from modules.security import (
     SecurityViolationError,
     TokenBucketRateLimiter,
@@ -50,6 +51,7 @@ from modules.security import (
 
 _MAIN_PY = _REPO_ROOT / "main.py"
 _ALLOWED_TRACKERS = {"deepsort", "bytetrack"}
+_ALLOWED_PITCH_MODELS = {"default", "rfdetr"}  # "default": komuta bayrak eklenmez (config/ortam ayarı geçerli)
 _SAFE_PNG_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]+\.png$")
 _SAFE_MP4_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]+\.mp4$")
 _ALLOWED_TOP_LEVEL_ARTIFACTS = {
@@ -66,6 +68,7 @@ _ALLOWED_TOP_LEVEL_ARTIFACTS = {
     "formation_phases.json",
     "zone_summary.json",
     "match_plan.json",
+    "trust_summary.json",
 }
 _ALLOWED_ML_ARTIFACTS = {
     "ml_analysis_summary.json",
@@ -136,6 +139,7 @@ def _default_pipeline_executor(
     tracker: str = "deepsort",
     flush_interval: int = 2500,
     frame_step: int = 1,
+    pitch_model: str = "default",
 ) -> None:
     """İzole alt süreç (`shell=False`) üzerinden analiz pipeline'ını çalıştırır."""
     safe_env = os.environ.copy()
@@ -160,6 +164,8 @@ def _default_pipeline_executor(
     ]
     if step > 1:
         cmd.extend(["--frame-step", str(step)])
+    if pitch_model == "rfdetr":
+        cmd.extend(["--pitch-keypoint-source", "rfdetr"])
     res = subprocess.run(
         cmd,
         cwd=str(_REPO_ROOT),
@@ -247,7 +253,10 @@ class BoundedJobQueue:
         tracker: str,
         flush_interval: int,
         frame_step: int,
+        pitch_model: str = "default",
     ) -> None:
+        # yalnız seçildiyse geçirilir; eski imzalı yürütücüler varsayılanda aynı çağrıyı görür
+        extra = {} if pitch_model == "default" else {"pitch_model": pitch_model}
         try:
             sig = inspect.signature(self._executor)
             params = list(sig.parameters.values())
@@ -264,9 +273,9 @@ class BoundedJobQueue:
             accepts_step = True
 
         if accepts_step:
-            self._executor(input_path, export_dir, tracker, flush_interval, frame_step)
+            self._executor(input_path, export_dir, tracker, flush_interval, frame_step, **extra)
         else:
-            self._executor(input_path, export_dir, tracker, flush_interval)
+            self._executor(input_path, export_dir, tracker, flush_interval, **extra)
 
     def _worker_loop(self) -> None:
         while True:
@@ -275,7 +284,7 @@ class BoundedJobQueue:
                 self._queue.task_done()
                 break
 
-            job_id, input_path, export_dir, tracker, flush_interval, frame_step = item
+            job_id, input_path, export_dir, tracker, flush_interval, frame_step, pitch_model = item
             try:
                 with self._lock:
                     rec = self._jobs.get(job_id)
@@ -284,7 +293,7 @@ class BoundedJobQueue:
                     rec["status"] = "running"
                     rec["started_at"] = time.time()
 
-                self._invoke_executor(input_path, export_dir, tracker, flush_interval, frame_step)
+                self._invoke_executor(input_path, export_dir, tracker, flush_interval, frame_step, pitch_model)
                 artifacts = _collect_job_artifacts(export_dir)
 
                 with self._lock:
@@ -354,6 +363,7 @@ class BoundedJobQueue:
         tracker: str = "deepsort",
         flush_interval: int = 2500,
         frame_step: int = 1,
+        pitch_model: str = "default",
     ) -> Dict[str, Any]:
         if not self._started:
             self.start()
@@ -376,7 +386,7 @@ class BoundedJobQueue:
             self._jobs[job_id] = record
 
         try:
-            self._queue.put_nowait((job_id, input_path, export_dir, tracker, flush_interval, step))
+            self._queue.put_nowait((job_id, input_path, export_dir, tracker, flush_interval, step, pitch_model))
         except queue.Full as exc:
             with self._lock:
                 self._jobs.pop(job_id, None)
@@ -617,6 +627,9 @@ def create_app(
                 if is_loopback
                 else ""
             )
+            reason = rfdetr_unavailable_reason()
+            if reason:
+                meta += f'<meta name="rfdetr-unavailable" content="{html.escape(reason, quote=True)}">'
             return HTMLResponse(page.replace("<!--API_KEY_META-->", meta), headers={"Cache-Control": "no-store"})
 
     @api_app.get("/api/v1/health")
@@ -664,6 +677,7 @@ def create_app(
         tracker: Optional[str] = Form(None),
         flush_interval: int = Form(2500),
         frame_step: int = Form(1),
+        pitch_model: str = Form("default"),
     ) -> Dict[str, Any]:
         norm_tracker = str(tracker if tracker else config.TRACKER_TYPE).strip().lower()
         if norm_tracker not in _ALLOWED_TRACKERS:
@@ -677,6 +691,14 @@ def create_app(
                 status_code=400,
                 detail="Geçersiz frame_step değeri; en az 1 olmalıdır.",
             )
+
+        if pitch_model not in _ALLOWED_PITCH_MODELS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Geçersiz saha modeli seçimi. İzin verilenler: {sorted(_ALLOWED_PITCH_MODELS)}",
+            )
+        if pitch_model == "rfdetr" and (reason := rfdetr_unavailable_reason()):
+            raise HTTPException(status_code=409, detail=reason)
 
         raw_ext = Path(file.filename or "upload.mp4").suffix.lower()
         if raw_ext not in config.SECURITY_ALLOWED_VIDEO_EXTENSIONS:
@@ -725,6 +747,7 @@ def create_app(
                 tracker=norm_tracker,
                 flush_interval=max(0, int(flush_interval)),
                 frame_step=int(frame_step),
+                pitch_model=pitch_model,
             )
         except HTTPException:
             shutil.rmtree(job_root, ignore_errors=True)
