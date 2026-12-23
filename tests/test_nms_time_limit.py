@@ -1,8 +1,11 @@
 """Ultralytics NMS süre sınırı, parti (batch) hâlinde tespitte kare düşürmemeli."""
 
+import time
 from types import SimpleNamespace
 
+import numpy as np
 import torch
+from ultralytics.models.yolo.detect.predict import DetectionPredictor
 from ultralytics.utils import ops
 
 import modules.detector  # noqa: F401  (içe aktarmak korumayı kurar)
@@ -39,3 +42,16 @@ def test_output_matches_library_nms():
     # model çıktısı (tahmin, yardımcı) ikilisi olarak da gelebilir
     pair = ops.non_max_suppression((_predictions(2), None), conf_thres=0.02)
     assert all(torch.equal(e, o) for e, o in zip(original(_predictions(2), conf_thres=0.02), pair))
+
+
+def test_predictor_path_keeps_all_frames(monkeypatch):
+    """`predict` yolunun korumadan geçtiğini sınar: Ultralytics NMS'i başka yere taşırsa burası kırılır."""
+    args = SimpleNamespace(conf=0.02, iou=0.45, agnostic_nms=False, max_det=300, classes=None)
+    predictor = SimpleNamespace(args=args, model=SimpleNamespace(names={0: "a", 1: "b"}), batch=[["kare"] * 4])
+    frames = [np.zeros((640, 640, 3), dtype=np.uint8)] * 4
+    clock = iter(range(0, 10**9, 1000))
+    monkeypatch.setattr(time, "time", lambda: next(clock))  # NMS hangi modüle taşınırsa taşınsın geçerli
+
+    results = DetectionPredictor.postprocess(predictor, _predictions(4), torch.zeros(4, 3, 640, 640), frames)
+
+    assert [len(r.boxes) > 0 for r in results] == [True] * 4
