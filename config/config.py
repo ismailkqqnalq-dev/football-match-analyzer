@@ -577,6 +577,12 @@ PITCH_RFDETR_MAX_REPROJ_ERR_M = 2.5       # RF-DETR inlier ortalama yeniden izd�
 PITCH_RFDETR_MIN_ORIENT_COS = 0.08        # yayın/tribün kamerası yönelim eşiği (cos(dX/du), cos(dY/dv) > bu değer)
 PITCH_RFDETR_LINE_REFINE_ENABLED = False     # pitch_eval_v2 (58 kare) ölçümünde v7 için çizgi iyileştirme kazanç sağlamadı (medyan 1,35→1,45 m)
 PITCH_RFDETR_LINE_REFINE_MAX_KP_SHIFT_M = 2.0  # çizgi iyileştirme sonrası anahtar noktaların medyan kayma sınırı (m)
+# Yalnız orta çizgi + orta yuvarlağın göründüğü kareler (modules/midfield_calibrator.py). Normal yol
+# reddettiğinde denenir; normal yolun kabul ettiği kareleri değiştirmez.
+PITCH_RFDETR_MIDFIELD_ENABLED = os.environ.get("FOOTBALL_PITCH_MIDFIELD") == "1"  # varsayılan KAPALI
+PITCH_RFDETR_MIDFIELD_MIN_CIRCLE_RATIO = 0.70   # yuvarlağın görüntüdeki beyaz çizgiye oturan kısmı en az bu kadar
+PITCH_RFDETR_MIDFIELD_MIN_LINE_RATIO = 0.85     # orta çizginin görüntüdeki beyaz çizgiye oturan kısmı en az bu kadar
+PITCH_RFDETR_MIDFIELD_MAX_UNCERTAINTY_M = 2.5   # noktalar 5 px kayarsa saha konumu bundan fazla oynuyorsa ret (m)
 
 # A2: Saha çizgisine oturtma — model tablosunu beyaz çizgilere hizalayan ince ayar (modules/pitch_line_refiner.py)
 PITCH_LINE_REFINE_ENABLED = True
