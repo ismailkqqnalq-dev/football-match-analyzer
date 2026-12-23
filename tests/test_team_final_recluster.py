@@ -223,3 +223,100 @@ def test_setting_is_off_by_default_and_off_path_is_untouched(tmp_path, monkeypat
     df, summary, _ = _run_main(tmp_path, monkeypatch, 5)
     assert "team_separation" not in summary
     assert df[df.track_id != 5].team.nunique() == 1  # eski davranış (hatasıyla birlikte) aynen durur
+
+
+# ---------------------------------------------------------------- iz bölme (TEAM_CLASSIFIER_SPLIT_TRACKS)
+RED_TONE, BLACK_TONE = (33.0, 18.0, 11.0), (29.0, -8.0, 9.0)
+
+
+@pytest.fixture
+def split_on(monkeypatch, recluster_on):
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_SPLIT_TRACKS", True)
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE", 5)
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_SPLIT_PENALTY", 3.0)
+
+
+def _swap_clf(tone_1, tone_6, touch=(), lost=(), frames=200):
+    """1-5 kırmızı, 6-10 siyah; `tone_1`/`tone_6`: kare -> 1 ve 6 numaralı izin rengi; `touch` karelerinde kutuları örtüşür."""
+    clf = TeamClassifier(n_clusters=2, min_unique_tracks=999)
+    clf.extract_jersey_color = lambda tones, bbox, tone=None: np.array(tones[int(bbox[1])], np.float32)
+    for f in range(frames):
+        tones = {t: RED_TONE if t <= 5 else BLACK_TONE for t in range(1, 11)} | {1: tone_1(f), 6: tone_6(f)}
+        clf.frame_idx = f
+        clf.assign_teams([{"track_id": t, "class_name": "player",
+                           "bbox": [0 if t == 6 and f in touch else 100 * t if t != 1 else 0, t, 40, 90 + t]
+                           if t in (1, 6) and f in touch else [100 * t, t, 100 * t + 40, 90 + t]}
+                          for t in tones if not (t == 1 and f in lost)], tones)
+    return clf
+
+
+def test_swapped_tracks_are_split_at_the_contact(split_on):
+    clf = _swap_clf(lambda f: RED_TONE if f < 100 else BLACK_TONE, lambda f: BLACK_TONE if f < 100 else RED_TONE,
+                    touch=range(95, 103))
+    final = clf.recluster_teams()
+    assert set(clf.track_splits) == {"1", "6"}
+    (start_1, new_1), (start_6, new_6) = clf.track_splits["1"][0], clf.track_splits["6"][0]
+    assert abs(start_1 - 100) <= 5 and abs(start_6 - 100) <= 5
+    assert len({new_1, new_6} | set(range(1, 11))) == 12, "yeni kimlikler çakışmamalı"
+    assert final["1"] == final["2"] == final[str(new_6)]
+    assert final["6"] == final["7"] == final[str(new_1)] != final["1"]
+
+
+def test_colour_change_without_contact_is_not_split(split_on):
+    clf = _swap_clf(lambda f: RED_TONE if f < 100 else BLACK_TONE, lambda f: BLACK_TONE)  # güneşten gölgeye geçiş
+    clf.recluster_teams()
+    assert clf.track_splits == {}
+
+
+def test_colour_change_after_the_track_was_lost_is_split(split_on):
+    clf = _swap_clf(lambda f: RED_TONE if f < 100 else BLACK_TONE, lambda f: BLACK_TONE, lost=range(85, 100))
+    clf.recluster_teams()
+    assert [s for s, _ in clf.track_splits["1"]] == [100]
+
+
+@pytest.mark.parametrize("tone", [
+    lambda f: BLACK_TONE if 100 <= f < 120 else RED_TONE,   # önünden rakip geçti, renk geri döndü
+    lambda f: BLACK_TONE if f // 5 % 2 else RED_TONE,       # örnekten örneğe titreşim
+])
+def test_brief_or_flickering_colour_does_not_split(split_on, tone):
+    clf = _swap_clf(tone, lambda f: BLACK_TONE, touch=range(200))
+    clf.recluster_teams()
+    assert "1" not in clf.track_splits
+
+
+def test_split_setting_is_off_by_default_and_leaves_recluster_untouched(recluster_on, monkeypatch):
+    assert config.TEAM_CLASSIFIER_SPLIT_TRACKS is False
+    for name in ("_note_unsure_tracks", "_collect_split_sample", "_split_tracks"):
+        monkeypatch.setattr(TeamClassifier, name, lambda *a, **k: pytest.fail("ayar kapalıyken yeni kod çalışmamalı"))
+    clf = _swap_clf(lambda f: RED_TONE if f < 100 else BLACK_TONE, lambda f: BLACK_TONE, touch=range(95, 103))
+    assert set(clf.recluster_teams()) == {str(t) for t in range(1, 11)}
+    assert clf.track_splits == {}
+
+
+@pytest.mark.parametrize("flush_interval", [0, 2])
+def test_exporter_writes_new_ids_for_split_parts(tmp_path, flush_interval):
+    ex = DataExporter(fps=25.0, output_dir=str(tmp_path), flush_interval=flush_interval,
+                      enable_csv=True, enable_sql=True)
+    for f in range(9):
+        ex.append_frame_data(f, [{"track_id": t, "class_name": "player", "team": "Team A", "bbox": [0, 0, 9, 9],
+                                  "confidence": 0.9} for t in (1, 2)])
+    ex.postprocess(team_map={})
+    ex.relabel_teams({"1": "Team A", "11": "Team B", "12": "Team A"}, {"1": [(3, 11), (6, 12)]})
+    csv_df = pd.read_csv(ex.export_to_csv())
+    with sqlite3.connect(ex.export_to_sql()) as conn:
+        sql_df = pd.read_sql_query(f'SELECT * FROM "{config.EXPORT_SQL_TABLE_NAME}"', conn)
+    for df in (csv_df, sql_df):
+        got = df.assign(track_id=df.track_id.astype(int)).sort_values(["frame_idx", "track_id"])
+        got = got[got.track_id != 2]
+        assert got.track_id.tolist() == [1] * 3 + [11] * 3 + [12] * 3
+        assert got.team.tolist() == ["Team A"] * 3 + ["Team B"] * 3 + ["Team A"] * 3
+        assert (df.track_id.astype(int) == 2).sum() == 9
+
+
+def test_split_ids_reach_csv_and_video(tmp_path, monkeypatch, split_on):
+    monkeypatch.setattr(TeamClassifier, "_split_tracks", lambda self, tids, centers, names: (
+        self.track_splits.update({"1": [(N_FRAMES // 2, 77)]}) or {"77": "Team B", "1": "Team A"}))
+    df, _, drawn = _run_main(tmp_path, monkeypatch, 5, extra=("--no-track-stitch",))
+    assert df[df.track_id == 77].frame_idx.min() == N_FRAMES // 2
+    assert df[df.track_id == 1].frame_idx.max() == N_FRAMES // 2 - 1
+    assert 1 in drawn[0] and 77 not in drawn[0] and drawn[-1][77] == "Team B" and 1 not in drawn[-1]

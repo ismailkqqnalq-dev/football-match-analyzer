@@ -350,6 +350,14 @@ TEAM_CLASSIFIER_FINAL_RECLUSTER = False
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
 TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 20  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
 TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 32    # iz başına üst sınır; dolunca örnekler seyreltilir
+# True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
+# track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
+# o anda kutu başka bir kişiyle örtüşmüş ya da oyuncu kaybolmuşsa bölünür (güneş/gölge geçişi bölmesin).
+TEAM_CLASSIFIER_SPLIT_TRACKS = False
+TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE = 5   # iz başına kaç gerçek kutuda bir renk örneği alınır
+TEAM_CLASSIFIER_SPLIT_PENALTY = 3.0       # renk değişimi en az bu kadar net örnekle kanıtlanmalı (aradaki parça: iki katı)
+TEAM_CLASSIFIER_SPLIT_MIN_OVERLAP = 0.3   # örtüşme: kesişim / küçük kutunun alanı
+TEAM_CLASSIFIER_SPLIT_LOST_FRAMES = 10    # iz bu kadar kare gerçek kutusuz kaldıysa "kayboldu" sayılır
 # Küçük takımın oyuncu-kare payı bunun altındaysa "takımlar ayrılamadı" uyarısı verilir.
 # 24 maçta canlı modelin payı 4 bozuk maçta 0.09-0.21, diğer 20 maçta en az 0.31. Karışık ama dengeli kümeyi yakalamaz.
 TEAM_CLASSIFIER_MIN_TEAM_SHARE = 0.25

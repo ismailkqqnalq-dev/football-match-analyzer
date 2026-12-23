@@ -37,7 +37,7 @@ from modules.video_processor import VideoProcessor
 from modules.deferred_video import annotate_frame
 from modules.detector import ObjectDetector, RFDETRPlayerDetector, iter_frame_detections
 from modules.tracker import PlayerTracker, BallTracker
-from modules.team_classifier import TeamClassifier, relabel_players
+from modules.team_classifier import TeamClassifier, relabel_players, split_track_ids
 from modules.perspective_transformer import PerspectiveTransformer
 from modules.camera_motion_tracker import CameraMotionTracker
 from modules.pitch_calibrator import (
@@ -400,6 +400,7 @@ def main():
                         det["pitch_x"], det["pitch_y"], det["on_pitch"] = None, None, None
 
                 # 6) Forma rengine göre Takım A / Takım B / Hakem / Kaleci ata -- Adım 4
+                team_classifier.frame_idx = frame_idx
                 team_classifier.assign_teams(tracked_players, frame)
 
                 # A2-2: bu karede kullanılan efektif tabloyu ve kalibrasyon kararını kaydet
@@ -462,7 +463,7 @@ def main():
             final_teams = team_classifier.recluster_teams() if recluster_on else {}
             exporter.postprocess(team_map={**team_classifier.get_team_map(), **final_teams})
             if final_teams:
-                exporter.relabel_teams(final_teams)
+                exporter.relabel_teams(final_teams, team_classifier.track_splits)
             csv_out_path = exporter.export_to_csv() if enable_csv else None
             sql_out_path = exporter.export_to_sql() if enable_sql else None
             if ball_collector is not None and (csv_out_path or sql_out_path):
@@ -484,7 +485,9 @@ def main():
                 balls = final_ball_detections(export_dir) if has_export else {}
                 print("[Video] Çıktı videosu nihai top yoluyla yazılıyor...")
                 with VideoProcessor(args.input, output_video_path, **vp_kwargs) as out_vp:
-                    spool = ((f, relabel_players(d, final_teams), n, m) for f, d, n, m in annot_spool)
+                    splits = team_classifier.track_splits if recluster_on else {}
+                    spool = ((f, relabel_players(split_track_ids(d, splits, f), final_teams), n, m)
+                             for f, d, n, m in annot_spool)
                     render_final_video(out_vp, spool, balls, transformer)
             stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
             if stitch_on and (csv_out_path or sql_out_path):

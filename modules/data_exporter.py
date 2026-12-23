@@ -36,7 +36,7 @@ import pandas as pd
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 from modules.perspective_transformer import PerspectiveTransformer
-from modules.team_classifier import relabel_players
+from modules.team_classifier import relabel_players, split_track_ids
 from modules.security import sanitize_csv_value, validate_sql_identifier
 
 
@@ -888,12 +888,14 @@ class DataExporter:
         return updated
 
     # ----------------------------------------------------------------
-    def relabel_teams(self, team_map: Dict[str, str]) -> None:
+    def relabel_teams(self, team_map: Dict[str, str], splits: Optional[Dict[str, List[Tuple[int, int]]]] = None) -> None:
         """
         `postprocess` sonrası oyuncu satırlarının takımını `team_map` ile değiştirir
         (bellek + diske akıtılmış CSV/DB). Top, kaleci ve hakem satırlarına dokunmaz.
+        `splits` verilirse önce bölünen izlerin parçalarına yeni `track_id` yazılır.
         """
-        relabel_players(self.records, team_map)
+        splits = splits or {}
+        relabel_players(split_track_ids(self.records, splits), team_map)
         if not self._has_flushed_any or not team_map:
             return
         fixed = (config.BALL_CLASS_NAME, "goalkeeper", "referee")
@@ -901,6 +903,11 @@ class DataExporter:
             conn = sqlite3.connect(self._active_sql_path)
             try:
                 with conn:
+                    conn.executemany(  # son parçadan başa: her satır yalnız kendi parçasının kimliğini alır
+                        f'UPDATE "{self._active_table_name or self._get_table_name()}" SET track_id = ? '
+                        "WHERE track_id = ? AND frame_idx >= ?",
+                        [(str(new_id), tid, start) for tid, parts in splits.items() for start, new_id in parts[::-1]],
+                    )
                     conn.executemany(
                         f'UPDATE "{self._active_table_name or self._get_table_name()}" SET team = ? '
                         "WHERE track_id = ? AND class_name NOT IN (?, ?, ?) AND team IS NOT 'Referee'",
@@ -918,7 +925,7 @@ class DataExporter:
                 writer = csv.DictWriter(fout, reader.fieldnames, lineterminator="\n")
                 writer.writeheader()
                 for row in reader:
-                    writer.writerows(relabel_players([row], team_map))
+                    writer.writerows(relabel_players(split_track_ids([row], splits), team_map))
             os.replace(tmp_csv, self._active_csv_path)
 
     # ----------------------------------------------------------------
