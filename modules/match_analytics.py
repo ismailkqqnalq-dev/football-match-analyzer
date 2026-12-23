@@ -980,6 +980,15 @@ class MatchAnalyzer:
             tl_x = timeline_df["ball_x"].to_numpy(dtype=np.float64)
             tl_y = timeline_df["ball_y"].to_numpy(dtype=np.float64)
 
+        touch_dist = float(getattr(config, "TURNOVER_MAX_TOUCH_DIST_M", 0.0)) if self.is_calibrated else 0.0
+
+        def _within_reach(sp: Dict[str, Any]) -> bool:
+            own = (
+                timeline_df["frame_idx"].between(sp["start_frame"], sp["end_frame"])
+                & (timeline_df["raw_track_id"] == sp["track_id"])
+            )
+            return bool((timeline_df.loc[own, "nearest_dist"] <= touch_dist).any())
+
         for i in range(len(spells) - 1):
             s1 = spells[i]
             s2 = spells[i + 1]
@@ -1039,6 +1048,10 @@ class MatchAnalyzer:
                 team_counts[s1["team"]]["completed"] += 1
                 edge_counts[(s1["track_id"], s2["track_id"], s1["team"])] += 1
             else:
+                # spells[i]: s1'in bitiş karesi yukarıda ayrılış anına uzatılmış olabilir
+                if touch_dist > 0 and not (_within_reach(spells[i]) and _within_reach(s2)):
+                    _reject("out_of_reach")
+                    continue
                 event_type = "turnover"
                 team_counts[s1["team"]]["turnovers"] += 1
 

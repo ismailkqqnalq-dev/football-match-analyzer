@@ -824,6 +824,12 @@ PASS_MIN_BALL_MOVE_PX = 35.0
 # gerçekten ayrıldığı an (uçuş hızından geriye hesap). Duran top pas değildir: pasörün kutusu
 # kaybolsa da top yerinde duruyorsa pas henüz başlamamıştır. VARSAYILAN KAPALI (az etiketle ölçüldü).
 PASS_START_FROM_BALL_DEPARTURE = False
+# Top kaybı için ayak mesafesi (m, yalnız metre modu; 0 = kapalı). POSSESSION_MAX_PLAYER_BALL_DIST_M (2,5 m)
+# "yakınında" demektir, "dokundu" demek değildir: pas rakibin 1-2 m yanından geçince sahte kayıp doğar.
+# Açıkken top kaybı yalnız top HER İKİ oyuncunun da ayağına en az bir karede bu kadar yaklaştıysa yazılır.
+# Önerilen 1.0: ayakta bir oyuncunun bacağıyla uzanabileceği mesafe. Pasları değiştirmez.
+# VARSAYILAN KAPALI (üç görülmüş klipte ön ölçüm; bağımsız sınavı yapılmadı).
+TURNOVER_MAX_TOUCH_DIST_M = 0.0
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
 # VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas
