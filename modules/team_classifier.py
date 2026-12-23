@@ -49,6 +49,19 @@ from config import config
 
 
 
+def relabel_players(dets: List[Dict], team_map: Dict[str, str]) -> List[Dict]:
+    """Oyuncu kayıtlarının takımını `team_map` (metin iz kimliği -> takım) ile yerinde değiştirir; top, kaleci ve hakeme dokunmaz."""
+    for det in dets:
+        team = team_map.get(str(det.get("track_id")))
+        if (
+            team is not None
+            and det.get("class_name") not in (config.BALL_CLASS_NAME, "goalkeeper", "referee")
+            and det.get("team") != "Referee"
+        ):
+            det["team"] = team
+    return dets
+
+
 @functools.lru_cache(maxsize=8)
 def _corner_indices(crop_h: int, crop_w: int) -> np.ndarray:
     """Kırpının dört köşe bloğunun düz piksel indeksleri (boyuta göre önbelleklenir)."""
@@ -131,6 +144,10 @@ class TeamClassifier:
         self._team_x_ema: Dict[str, Dict[str, float]] = {}  # uzay ("pitch"/"pixel") -> takım -> x
         self._gk_vote_history: Dict[int, Deque[str]] = {}
         self._locked_gk_tracks: set = set()
+
+        # Video sonu yeniden kümeleme: iz -> [gözlem sayısı, örnekleme adımı, ton örnekleri]
+        self._final_samples: Dict[int, list] = {}
+        self.team_separation: Optional[Dict] = None
 
         # K-Means modeli ve küme->rol haritası
         self.kmeans: Optional[KMeans] = None
@@ -250,11 +267,13 @@ class TeamClassifier:
         ], dtype=np.float32)
 
     # ----------------------------------------------------------------
-    def extract_jersey_color(self, frame: np.ndarray, bbox: List[float]) -> Optional[np.ndarray]:
+    def extract_jersey_color(
+        self, frame: np.ndarray, bbox: List[float], tone: Optional[bool] = None
+    ) -> Optional[np.ndarray]:
         """
         Bir oyuncunun bounding box'ından forma görünüm betimleyicisi çıkarır.
 
-        `TEAM_CLASSIFIER_TONE_FEATURE` açıkken: ön planın ortalama rengi
+        `tone` (verilmezse `TEAM_CLASSIFIER_TONE_FEATURE`) açıkken: ön planın ortalama rengi
         (3 boyut, bkz. `_tone_feature`). Histogram, nötr renkleri (beyaz/gri) tam kutu sınırında
         böldüğü için beyaz forma açık maviyle karışıyordu.
 
@@ -265,6 +284,8 @@ class TeamClassifier:
           - [40..55]: 4x4 2B LAB (a, b) kromatik histogram
           - [56..59]: 4 kutulu normalize parlaklık (L) dağılımı (akromatik beyaz/siyah ayrımı için)
         """
+        if tone is None:
+            tone = config.TEAM_CLASSIFIER_TONE_FEATURE
         x1, y1, x2, y2 = map(int, bbox)
         h, w = frame.shape[:2]
 
@@ -293,7 +314,7 @@ class TeamClassifier:
         pixels_lab = jersey_crop_lab.reshape(-1, 3).astype(np.float32)
         pixels_cs = pixels_lab if self.color_space.upper() == "LAB" else pixels_bgr
 
-        if config.TEAM_CLASSIFIER_TONE_FEATURE:
+        if tone:
             if float(np.linalg.norm(pixels_lab.std(axis=0))) < config.TEAM_CLASSIFIER_MIN_CROP_CONTRAST:
                 return None  # boş kutu: yalnız çim, renk kümelerini bozar
 
@@ -307,7 +328,7 @@ class TeamClassifier:
                 cv2.COLOR_BGR2LAB,
             ).reshape(-1, 3).astype(np.float32)
 
-        if config.TEAM_CLASSIFIER_TONE_FEATURE and len(fg_lab):
+        if tone and len(fg_lab):
             return self._tone_feature(fg_lab.mean(axis=0))
 
         n_fg = float(len(fg_bgr))
@@ -688,6 +709,8 @@ class TeamClassifier:
                 continue
 
             outfield_dets.append(det)
+            if config.TEAM_CLASSIFIER_FINAL_RECLUSTER:
+                self._collect_final_sample(track_id, frame, det["bbox"])
 
             # --- 1) ÖNBELLEK KONTROLÜ + PERİYODİK YENİLEME / ÇOĞUNLUK OYLAMASI ---
             if track_id in self.team_assignment:
@@ -802,6 +825,60 @@ class TeamClassifier:
                     if avg_color is not None:
                         predicted_cluster = self._predict_cluster(avg_color)
                         team_map[track_id] = self.cluster_role_map[predicted_cluster]
+        return team_map
+
+    # ----------------------------------------------------------------
+    def _collect_final_sample(self, track_id: int, frame: np.ndarray, bbox: List[float]):
+        """Video sonu kümelemesi için izden seyrek ve üst sınırlı ton örneği biriktirir."""
+        rec = self._final_samples.setdefault(
+            track_id, [0, max(1, int(config.TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE)), []]
+        )
+        rec[0] += 1
+        if (rec[0] - 1) % rec[1]:
+            return
+        feat = self.extract_jersey_color(frame, bbox, tone=True)
+        if feat is None:
+            return
+        rec[2].append(feat)
+        if len(rec[2]) > config.TEAM_CLASSIFIER_FINAL_MAX_SAMPLES:
+            del rec[2][1::2]  # bütün maça yayılı kalsın: yarısını at, adımı ikiye katla
+            rec[1] *= 2
+
+    # ----------------------------------------------------------------
+    def recluster_teams(self) -> Dict[str, str]:
+        """
+        Takımları bütün videonun iz renkleriyle bir kez yeniden kurar: iz medyanları, iz uzunluğuyla
+        ağırlıklı K-Means; en ağır iki küme takımdır (koyu olan "Team A"), kalan izler yakın olana gider.
+        Kilitli kaleci ve hakem izleri haritaya girmez. Veri yetmezse boş harita döner (canlı etiketler kalır).
+        """
+        tids = [
+            tid for tid, rec in self._final_samples.items()
+            if rec[2] and tid not in self._locked_gk_tracks and self.team_assignment.get(tid) != "Referee"
+        ]
+        feats = np.array([np.median(self._final_samples[tid][2], axis=0) for tid in tids], dtype=np.float64)
+        k = min(int(config.TEAM_CLASSIFIER_FINAL_CLUSTERS), len(np.unique(feats, axis=0)) if tids else 0)
+        if k < 2:
+            share, team_map = 0.0, {}
+        else:
+            weights = np.array([self._final_samples[tid][0] for tid in tids], dtype=np.float64)
+            km = KMeans(n_clusters=k, n_init=10, random_state=42).fit(feats, sample_weight=weights)
+            heaviest = np.argsort(-np.bincount(km.labels_, weights=weights, minlength=k))[:2]
+            centers = km.cluster_centers_[sorted(heaviest, key=lambda c: km.cluster_centers_[c][0])]
+            is_b = ((feats[:, None] - centers[None]) ** 2).sum(axis=2).argmin(axis=1)
+            share_b = float(weights[is_b == 1].sum() / weights.sum())
+            share = min(share_b, 1.0 - share_b)
+            team_map = {str(tid): "Team B" if b else "Team A" for tid, b in zip(tids, is_b)}
+
+        ok = share >= config.TEAM_CLASSIFIER_MIN_TEAM_SHARE
+        self.team_separation = {"status": "ok" if ok else "failed", "smaller_team_share": round(share, 3)}
+        if not ok:
+            self.team_separation["warning"] = (
+                f"Takımlar ayrılamadı: küçük takım, oyuncu görüntülerinin yalnız %{100 * share:.0f}'i. "
+                "Pas, sahiplik ve diğer takım istatistiklerine güvenmeyin."
+            )
+            print(f"\n[TeamClassifier] UYARI: {self.team_separation['warning']}\n")
+        else:
+            print(f"[TeamClassifier] Takımlar bütün videodan yeniden kuruldu: {len(tids)} iz, küçük takım payı %{100 * share:.0f}.")
         return team_map
 
 

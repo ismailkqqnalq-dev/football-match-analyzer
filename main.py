@@ -37,7 +37,7 @@ from modules.video_processor import VideoProcessor
 from modules.deferred_video import annotate_frame
 from modules.detector import ObjectDetector, RFDETRPlayerDetector, iter_frame_detections
 from modules.tracker import PlayerTracker, BallTracker
-from modules.team_classifier import TeamClassifier
+from modules.team_classifier import TeamClassifier, relabel_players
 from modules.perspective_transformer import PerspectiveTransformer
 from modules.camera_motion_tracker import CameraMotionTracker
 from modules.pitch_calibrator import (
@@ -301,8 +301,9 @@ def main():
     ball_path_on = config.BALL_PATH_ENABLED if args.ball_path is None else args.ball_path
     ball_path_on = bool(ball_path_on and (enable_csv or enable_sql) and hasattr(detector, "enable_ball_candidates"))
     ball_collector = None
-    # Top yolu maç bitince seçildiği için video, yol seçildikten sonra tek geçişte yazılır (modules/deferred_video.py)
-    defer_video = bool(ball_path_on and output_video_path)
+    recluster_on = bool(config.TEAM_CLASSIFIER_FINAL_RECLUSTER)
+    # Top yolu ve son takımlar maç bitince belli olduğu için video, ondan sonra tek geçişte yazılır (modules/deferred_video.py)
+    defer_video = bool(output_video_path and (ball_path_on or (recluster_on and (enable_csv or enable_sql))))
     annot_spool = None
 
     vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}
@@ -316,14 +317,14 @@ def main():
                 config.BALL_PATH_HI_IMGSZ, config.BALL_PATH_HI_STRIDE,
             )
             ball_collector = BallCandidateCollector(effective_fps)
-            if defer_video:
-                from modules.deferred_video import AnnotationSpool
-
-                annot_spool = AnnotationSpool()
             print(
                 f"[Top Yolu] Çok adaylı yol seçimi açık (aday eşiği={config.BALL_PATH_CONF}, "
                 f"ikinci geçiş={config.BALL_PATH_HI_IMGSZ or 'yok'}/her {config.BALL_PATH_HI_STRIDE} kare)."
             )
+        if defer_video:
+            from modules.deferred_video import AnnotationSpool
+
+            annot_spool = AnnotationSpool()
         source_fps = getattr(vp, "source_fps", effective_fps)
         cal_start_frame = int(getattr(config, "CALIBRATION_FRAME_INDEX", 0)) // frame_step
         if hybrid_calibrator is not None:
@@ -450,7 +451,10 @@ def main():
             print("\n" + "=" * 60)
             print("VERİ DIŞA AKTARIMI (Adım 6)")
             print("=" * 60)
-            exporter.postprocess(team_map=team_classifier.get_team_map())
+            final_teams = team_classifier.recluster_teams() if recluster_on else {}
+            exporter.postprocess(team_map={**team_classifier.get_team_map(), **final_teams})
+            if final_teams:
+                exporter.relabel_teams(final_teams)
             csv_out_path = exporter.export_to_csv() if enable_csv else None
             sql_out_path = exporter.export_to_sql() if enable_sql else None
             if ball_collector is not None and (csv_out_path or sql_out_path):
@@ -466,13 +470,14 @@ def main():
             if annot_spool is not None:
                 from modules.deferred_video import final_ball_detections, render_final_video
 
-                has_export = bool(ball_collector is not None and (csv_out_path or sql_out_path))
+                has_export = bool(csv_out_path or sql_out_path)
                 if not has_export:
                     print("[Top Yolu] UYARI: Dışa aktarım yok; videoda top çizilmeyecek.")
                 balls = final_ball_detections(export_dir) if has_export else {}
                 print("[Video] Çıktı videosu nihai top yoluyla yazılıyor...")
                 with VideoProcessor(args.input, output_video_path, **vp_kwargs) as out_vp:
-                    render_final_video(out_vp, annot_spool, balls, transformer)
+                    spool = ((f, relabel_players(d, final_teams), n, m) for f, d, n, m in annot_spool)
+                    render_final_video(out_vp, spool, balls, transformer)
             stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
             if stitch_on and (csv_out_path or sql_out_path):
                 from modules.track_stitcher import stitch_export_dir
@@ -569,7 +574,10 @@ def main():
                 print("TAKTİK ANALİZ VE ISI HARİTASI (Adım 7)")
                 print("=" * 60)
                 analyzer = _load_match_analyzer()
-                analytics_summary = analyzer.export_all(output_dir=export_dir)
+                analytics_summary = analyzer.export_all(
+                    output_dir=export_dir,
+                    **({"team_separation": team_classifier.team_separation} if recluster_on else {}),
+                )
                 if analytics_summary.get("calibration_notice"):
                     _cal_notice_printed = True
                 poss = analytics_summary["possession"]

@@ -324,6 +324,18 @@ TEAM_CLASSIFIER_GK_VOTE_WINDOW = 40
 # Video bitiminde K-Means fit edilmeden önceki ilk karelerdeki None takım
 # etiketlerini sonradan öğrenilen track_id -> team eşlemesiyle doldur
 TEAM_CLASSIFIER_BACKFILL_TEAMS = True
+# True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
+# yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
+# model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
+# Varsayılan KAPALI: 24 maçta ortalama doğruluk %81,5 -> %86,5 ama 10 maç düştü (en çok 10 puan) ve
+# bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
+TEAM_CLASSIFIER_FINAL_RECLUSTER = False
+TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
+TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 20  # iz başına kaç gözlemde bir renk örneği alınır
+TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 32    # iz başına üst sınır; dolunca örnekler seyreltilir
+# Küçük takımın oyuncu-kare payı bunun altındaysa "takımlar ayrılamadı" uyarısı verilir.
+# 24 maçta canlı modelin payı 4 bozuk maçta 0.09-0.21, diğer 20 maçta en az 0.31. Karışık ama dengeli kümeyi yakalamaz.
+TEAM_CLASSIFIER_MIN_TEAM_SHARE = 0.25
 
 # K-Means'i "fit" etmeden (eğitmeden) önce en az kaç FARKLI oyuncunun (track_id)
 # forma rengi örneği toplanmalı? Çok erken fit edersek (örn. sadece 2-3 oyuncu
