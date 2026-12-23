@@ -352,7 +352,7 @@ TEAM_CLASSIFIER_BACKFILL_TEAMS = True
 # yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
 # model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
 # Varsayılan KAPALI: 40 maçta ortalama doğruluk %82,4 -> %93,3 (en çok düşüş 6 puan), eski 24 maçta
-# %79,9 -> %90,0 (13 puan). Bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
+# %81,5 -> %92,2 (13 puan). Bu maçlar yöntem seçilirken görüldü; yeni maçlarda sınanmadan açılmasın.
 TEAM_CLASSIFIER_FINAL_RECLUSTER = False
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
 TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 10  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
