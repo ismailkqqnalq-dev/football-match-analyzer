@@ -235,7 +235,7 @@ TRACKER_HIGH_CONF_THRESH = 0.45
 TRACKER_LOW_CONF_THRESH = 0.05
 TRACKER_NEW_TRACK_CONF_THRESH = 0.30
 
-# Hayalet kutu ayarları (varsayılan AÇIK; ölçümü TEAM_CLASSIFIER_FINAL_RECLUSTER yanında). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
+# Hayalet kutu ayarları (varsayılan AÇIK; üç maçta tahmin kutusu %34 -> %13, %23 -> %7, %44 -> %17). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
 # yaşar; bu kutular boş çimde sürüklenebilir. Son ikisi yalnız ByteTrack'te çalışır.
 # Tahmin kutusu en fazla kaç kare dışa verilsin (None = sınırsız; iz kimliği içeride yine yaşar)
 TRACKER_MAX_PREDICTED_OUTPUT_FRAMES = 5
@@ -353,7 +353,7 @@ TEAM_CLASSIFIER_BACKFILL_TEAMS = True
 # True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
 # yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
 # model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
-# Varsayılan AÇIK (iz bölme ve TRACKER_* hayalet kutu ayarlarıyla birlikte): 24 görülmemiş maçlık sınavda takım
+# Varsayılan AÇIK (iz bölmeyle birlikte; TRACKER_* hayalet kutu ayarları iki kolda da açıktı): 24 görülmemiş maçta takım
 # doğruluğu %82,3 -> %92,5, fark +10,2 puan [+5,0, +16,3]; en kötü maç -7,7 puan, %65 altındaki maç 4 -> 1.
 TEAM_CLASSIFIER_FINAL_RECLUSTER = True
 TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
