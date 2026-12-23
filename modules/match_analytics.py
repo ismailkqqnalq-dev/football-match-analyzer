@@ -2006,6 +2006,7 @@ class MatchAnalyzer:
         output_dir: Optional[str] = None,
         generate_heatmaps: bool = True,
         suppress_calibration_notice: bool = False,
+        team_separation: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Tüm taktik analizleri çalıştırır ve JSON özeti, top kontrol zaman serisi CSV'si
@@ -2059,6 +2060,9 @@ class MatchAnalyzer:
                 "heatmaps": heatmaps,
             },
         })
+
+        if team_separation is not None:
+            summary["team_separation"] = team_separation
 
         summary_json_path = os.path.join(out_dir, config.EXPORT_ANALYTICS_SUMMARY_FILENAME)
         with open(summary_json_path, "w", encoding="utf-8") as f:

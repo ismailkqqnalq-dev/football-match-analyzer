@@ -36,6 +36,7 @@ import pandas as pd
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 from modules.perspective_transformer import PerspectiveTransformer
+from modules.team_classifier import relabel_players
 from modules.security import sanitize_csv_value, validate_sql_identifier
 
 
@@ -885,6 +886,40 @@ class DataExporter:
                 writer.writerow(row)
         os.replace(tmp_csv, csv_path)
         return updated
+
+    # ----------------------------------------------------------------
+    def relabel_teams(self, team_map: Dict[str, str]) -> None:
+        """
+        `postprocess` sonrası oyuncu satırlarının takımını `team_map` ile değiştirir
+        (bellek + diske akıtılmış CSV/DB). Top, kaleci ve hakem satırlarına dokunmaz.
+        """
+        relabel_players(self.records, team_map)
+        if not self._has_flushed_any or not team_map:
+            return
+        fixed = (config.BALL_CLASS_NAME, "goalkeeper", "referee")
+        if self.enable_sql and self._active_sql_path and os.path.exists(self._active_sql_path):
+            conn = sqlite3.connect(self._active_sql_path)
+            try:
+                with conn:
+                    conn.executemany(
+                        f'UPDATE "{self._active_table_name or self._get_table_name()}" SET team = ? '
+                        "WHERE track_id = ? AND class_name NOT IN (?, ?, ?) AND team IS NOT 'Referee'",
+                        [(team, tid, *fixed) for tid, team in team_map.items()],
+                    )
+            finally:
+                conn.close()
+        if self.enable_csv and self._active_csv_path and os.path.exists(self._active_csv_path):
+            tmp_csv = f"{self._active_csv_path}.tmp_patch"
+            with (
+                open(self._active_csv_path, "r", encoding="utf-8", newline="") as fin,
+                open(tmp_csv, "w", encoding="utf-8", newline="") as fout,
+            ):
+                reader = csv.DictReader(fin)
+                writer = csv.DictWriter(fout, reader.fieldnames, lineterminator="\n")
+                writer.writeheader()
+                for row in reader:
+                    writer.writerows(relabel_players([row], team_map))
+            os.replace(tmp_csv, self._active_csv_path)
 
     # ----------------------------------------------------------------
     def _finalize_stream(self, team_map: Optional[Dict] = None) -> Dict[str, int]:
