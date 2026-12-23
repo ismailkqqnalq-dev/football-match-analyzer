@@ -31,6 +31,7 @@ from ultralytics import YOLO
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 from modules.security import validate_model_weight_path
+from modules import nms_guard  # noqa: F401  (NMS süre sınırı kare düşürmesin)
 
 _REAL_YOLO_MODULE = YOLO.__module__
 _BALL_TILE, _BALL_TILE_STRIDE = 640, 480  # RF-DETR top modelinin karo kenarı ve kaydırması (px); kare küçültülmez
