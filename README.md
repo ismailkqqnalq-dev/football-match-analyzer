@@ -265,6 +265,12 @@ kopyalanmaz (`--weights` veya `FOOTBALL_RFDETR_PITCH_MODEL_PATH` ile verilir, is
    COCO etiketli veri setinde metre/piksel doğruluk ölçümü için `utils/evaluate_rfdetr_pitch.py`
    kullanılabilir.
 
+### RF-DETR (v4b) top adayları
+`config.BALL_PATH_RFDETR_ENABLED = True` yapılınca `main.py`, analizden önce RF-DETR ortamının Python'uyla
+(`FOOTBALL_RFDETR_PYTHON`) top adaylarını üretir; ağırlık `models/football_ball_rfdetr_small.pth` olarak konur.
+Varsayılan kapalıdır. RF-DETR çalışamazsa uyarı verilip eski top yoluyla devam edilir; kullanılan model
+`ball_path_summary.json` içinde (`ball_model`) yazar.
+
 ## TV Yayını Sahne Kesmesi ve Uzun Çekim Kayma (Drift) Dayanıklılığı (Adım 5)
 - **Çok Sinyalli Kesme ve Kademeli Geçiş (Dissolve) Tespiti**: `CameraMotionTracker`, gri/HSV histogram korelasyonu, kenar yoğunluğu, yeşil çim oranı ve optical flow RANSAC inlier oranını birlikte değerlendirerek sert kesmeleri, yakın çekim tekrarları ve kademeli geçişleri (fade/dissolve) yakalar.
 - **Ana Kameraya Dönüşte Otomatik Yeniden Hizalanma (Recovery)**: Tekrar veya yakın çekim sırasında `update()` güvenli biçimde `None` döndürür (sahte saha koordinatı üretilmez); yayın ana taktik kameraya döndüğünde ORB anahtar kare bankası (`_keyframe_bank`) ile kalibrasyon koordinat sistemine otomatik olarak yeniden kilitlenir.

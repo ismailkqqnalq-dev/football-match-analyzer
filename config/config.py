@@ -111,7 +111,10 @@ PITCH_KEYPOINT_MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi
 RFDETR_PITCH_MODEL_PATH = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_PATH") or ""
 RFDETR_PITCH_LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_rfdetr_v7.pth")  # "rfdetr" kaynağının ağırlığı (yalnız models/ içinden)
 RFDETR_PYTHON_PATH = os.environ.get("FOOTBALL_RFDETR_PYTHON") or r"C:\football_data\venvs\rfdetr\Scripts\python.exe"
-PITCH_RFDETR_STEP = 5  # "rfdetr" kaynağı her N karede bir nokta üretir
+# RF-DETR ön geçişlerinin (saha, top) zaman sınırı: taban + çarpan x video süresi; aşılırsa eski modele dönülür
+RFDETR_TIMEOUT_BASE_SEC = 600.0
+RFDETR_TIMEOUT_VIDEO_FACTOR = 4.0
+PITCH_RFDETR_STEP = 20  # "rfdetr" kaynağı her N karede bir nokta üretir; yenileme aralığını (40) bölmeli, 40 ise 2. maçta bozdu
 # "yolo_pose" (varsayılan) | "rfdetr" (v7 noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON)
 PITCH_KEYPOINT_SOURCE = os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") or "yolo_pose"
 PITCH_KEYPOINT_JSON_PATH = os.environ.get("FOOTBALL_PITCH_KEYPOINT_JSON_PATH") or ""
@@ -266,7 +269,7 @@ BALL_PATH_MAX_CANDS = 8        # kare başına tutulan en çok aday
 BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) geçiş; 0 = kapalı
 BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
 # Ek aday kaynağı: karolu RF-DETR Small top modeli (v4b). YOLO adaylarına eklenir, yerlerine geçmez; ikinci geçişle
-# aynı karelerde (HI_STRIDE) koşar. Kurulum oyuncu RF-DETR'siyle aynı: pip install rfdetr==1.13.2 (yalnız açıkken içe aktarılır).
+# aynı karelerde (HI_STRIDE) koşar. Analizden önce RFDETR_PYTHON_PATH ortamında üretilir; ağırlık yalnız models/ içinden kabul edilir.
 BALL_PATH_RFDETR_ENABLED = False
 RFDETR_BALL_MODEL_PATH = (
     os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_PATH") or os.path.join(MODELS_DIR, "football_ball_rfdetr_small.pth")
