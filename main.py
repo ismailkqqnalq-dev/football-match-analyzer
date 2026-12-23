@@ -40,6 +40,7 @@ from modules.tracker import PlayerTracker, BallTracker
 from modules.team_classifier import TeamClassifier, relabel_players
 from modules.perspective_transformer import PerspectiveTransformer
 from modules.camera_motion_tracker import CameraMotionTracker
+from modules.ball_candidate_runner import prepare_ball_candidates
 from modules.pitch_calibrator import (
     AutoPitchCalibrator,
     HomographyLogWriter,
@@ -195,8 +196,9 @@ def main():
     print("FUTBOL MAÇ ANALİZ SİSTEMİ - Adım 1-8 Pipeline (90 Dk Ölçeklenebilir & Sahne Kesmesi Korumalı)")
     print("=" * 60)
 
-    # RF-DETR saha noktaları (seçiliyse), ekran kartı boşken yani dedektörden önce üretilir
+    # RF-DETR saha noktaları ve top adayları (seçiliyse), ekran kartı boşken yani dedektörden önce üretilir
     pitch_run = prepare_pitch_keypoints(args, export_dir)
+    ball_model_run = prepare_ball_candidates(args, export_dir)
 
     # --- Adım 2 için: YOLO dedektörünü bir kere yükle ---
     use_rfdetr_players = getattr(args, "player_detector", "yolo") == "rfdetr"
@@ -320,12 +322,8 @@ def main():
                 config.BALL_PATH_CONF, config.BALL_PATH_MAX_CANDS,
                 config.BALL_PATH_HI_IMGSZ, config.BALL_PATH_HI_STRIDE,
             )
-            if config.BALL_PATH_RFDETR_ENABLED:
-                try:
-                    detector.enable_rfdetr_ball()
-                except (ImportError, FileNotFoundError, SecurityViolationError) as exc:
-                    print(f"[HATA] {exc}", file=sys.stderr)
-                    sys.exit(1)
+            if ball_model_run is not None and not ball_model_run.error:
+                detector.rfdetr_ball_boxes = ball_model_run.boxes
             ball_collector = BallCandidateCollector(effective_fps)
             print(
                 f"[Top Yolu] Çok adaylı yol seçimi açık (aday eşiği={config.BALL_PATH_CONF}, "
@@ -479,6 +477,8 @@ def main():
                         f"[Top Yolu] {bp_sum['n_selected']} seçilen aday + {bp_sum['n_interpolated']} doldurulan | "
                         f"top satırı: {bp_sum['old_ball_rows']} -> {bp_sum['new_ball_rows']}"
                     )
+            if ball_model_run is not None:
+                ball_model_run.write_summary(export_dir)
             if annot_spool is not None:
                 from modules.deferred_video import final_ball_detections, render_final_video
 
@@ -546,8 +546,8 @@ def main():
                             else {}
                         ),
                         **(
-                            {"ball_detector": inspect_model_file(config.RFDETR_BALL_MODEL_PATH)}
-                            if ball_path_on and config.BALL_PATH_RFDETR_ENABLED
+                            {"ball_detector": inspect_model_file(ball_model_run.weights_path)}
+                            if ball_model_run is not None and not ball_model_run.error
                             else {}
                         ),
                         **(

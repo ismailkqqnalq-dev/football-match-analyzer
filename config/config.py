@@ -266,7 +266,7 @@ BALL_PATH_MAX_CANDS = 8        # kare başına tutulan en çok aday
 BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) geçiş; 0 = kapalı
 BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
 # Ek aday kaynağı: karolu RF-DETR Small top modeli (v4b). YOLO adaylarına eklenir, yerlerine geçmez; ikinci geçişle
-# aynı karelerde (HI_STRIDE) koşar. Kurulum oyuncu RF-DETR'siyle aynı: pip install rfdetr==1.13.2 (yalnız açıkken içe aktarılır).
+# aynı karelerde (HI_STRIDE) koşar. Analizden önce RFDETR_PYTHON_PATH ortamında üretilir; ağırlık yalnız models/ içinden kabul edilir.
 BALL_PATH_RFDETR_ENABLED = False
 RFDETR_BALL_MODEL_PATH = (
     os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_PATH") or os.path.join(MODELS_DIR, "football_ball_rfdetr_small.pth")

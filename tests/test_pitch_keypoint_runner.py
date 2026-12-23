@@ -36,7 +36,7 @@ def env(tmp_path, monkeypatch):
                 Path(cmd[cmd.index("--output") + 1]).write_text(content, encoding="utf-8")
             return subprocess.CompletedProcess(cmd, returncode, "", stderr)
 
-        monkeypatch.setattr(runner.subprocess, "run", _run)
+        monkeypatch.setattr(subprocess, "run", _run)
 
     fake_child()
     return SimpleNamespace(tmp=tmp_path, models=models, calls=calls, child=fake_child)
