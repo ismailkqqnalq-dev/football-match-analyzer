@@ -1,7 +1,7 @@
 """
 pitch_keypoint_runner.py
 ------------------------
-`--pitch-keypoint-source rfdetr` seçilince RF-DETR (v7) saha noktalarını analizden önce
+Saha kaynağı `rfdetr` ise (ya da `auto` iken model kuruluysa) RF-DETR (v7) saha noktalarını analizden önce
 kendiliğinden üretir.
 
 RF-DETR ana ortamda kurulu değildir; `utils/pitch_keypoints_rfdetr.py` kendi ortamının
@@ -54,7 +54,7 @@ class PitchModelRun:
         )
         print(f"[Saha Modeli] Kullanılan: {name} | kalibrasyon başarısı: {rate}")
         if self.error:
-            print(f"[Saha Modeli] UYARI: RF-DETR istendi ama kullanılamadı: {self.error}")
+            print(f"[Saha Modeli] UYARI: RF-DETR kullanılamadı: {self.error}")
 
 
 def rfdetr_unavailable_reason() -> Optional[str]:
@@ -89,14 +89,14 @@ def generate_pitch_keypoints(video_path: str, export_dir: str, max_frames: Optio
 
 def prepare_pitch_keypoints(args: Any, export_dir: str) -> Optional[PitchModelRun]:
     """
-    'rfdetr' kaynağı seçiliyse noktaları üretir ve `args`'ı buna göre `rfdetr_json` (başarı) veya
+    'rfdetr' kaynağı seçiliyse ('auto': ağırlık ve ortam varsa) noktaları üretir ve `args`'ı buna göre `rfdetr_json` (başarı) veya
     `yolo_pose` (başarısızlık) kaynağına çevirir. Seçili değilse hiçbir şeye dokunmaz, None döndürür.
     """
     source = getattr(args, "pitch_keypoint_source", None)
     json_path = getattr(args, "pitch_keypoints_json", None)
     if source is None and not json_path:
         source = str(config.PITCH_KEYPOINT_SOURCE).strip().lower()
-    if source != "rfdetr":
+    if source not in ("auto", "rfdetr"):
         return None
     if json_path:
         print(
@@ -112,6 +112,11 @@ def prepare_pitch_keypoints(args: Any, export_dir: str) -> Optional[PitchModelRu
         args.pitch_keypoint_source = "yolo_pose"  # otomatik kalibrasyon yapılmayacak, saha modeli hiç çalışmaz
         print("[Saha Modeli] Otomatik kalibrasyon kapalı ya da elle verilmiş; RF-DETR çalıştırılmadı.")
         return None
+
+    if source == "auto" and (reason := rfdetr_unavailable_reason()):
+        print(f"[UYARI] {reason} Eski YOLO saha modeli kullanılacak; saha ölçümleri güvenilmez olabilir.", flush=True)
+        args.pitch_keypoint_source = "yolo_pose"
+        return PitchModelRun(error=reason)
 
     max_frames = getattr(args, "max_frames", None)
     if max_frames:

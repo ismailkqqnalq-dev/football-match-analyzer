@@ -4,6 +4,7 @@ Model ağırlığı veya GPU olmayan ortamlarda (ör. CI) ilgili testleri açık
 gerekçeyle atlar.
 """
 
+import os
 from pathlib import Path
 import sys
 
@@ -13,6 +14,10 @@ import torch
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+
+# Varsayılan "auto", makinede RF-DETR kuruluysa her main.py testinde onu çalıştırırdı; testler makineden bağımsız
+# kalsın. "auto" davranışı test_pitch_keypoint_runner.py içinde sınanır.
+os.environ["FOOTBALL_PITCH_KEYPOINT_SOURCE"] = "yolo_pose"
 
 from config import config  # noqa: E402
 

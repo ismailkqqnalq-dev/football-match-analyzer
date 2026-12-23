@@ -1,8 +1,10 @@
 """`--pitch-keypoint-source rfdetr`: alt süreç taklidiyle başarı ve başarısızlık yolları."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -122,6 +124,53 @@ def test_config_source_enables_and_explicit_json_wins(env, monkeypatch):
     assert runner.prepare_pitch_keypoints(main_module.parse_args([]), str(env.tmp)) is not None
 
 
+@pytest.mark.parametrize("value, expected", [(None, "auto"), ("yolo_pose", "yolo_pose"), ("rfdetr", "rfdetr")])
+def test_default_source_is_auto_and_env_wins(value, expected):
+    child_env = {k: v for k, v in os.environ.items() if k != "FOOTBALL_PITCH_KEYPOINT_SOURCE"}
+    if value:
+        child_env["FOOTBALL_PITCH_KEYPOINT_SOURCE"] = value
+    out = subprocess.run([sys.executable, "-c", "from config import config; print(config.PITCH_KEYPOINT_SOURCE)"],
+                         cwd=Path(main_module.__file__).parent, env=child_env, capture_output=True, text=True, check=True)
+    assert out.stdout.split() == [expected]
+
+
+def test_auto_uses_rfdetr_when_weights_and_python_exist(env, monkeypatch, capsys):
+    monkeypatch.setattr(config, "PITCH_KEYPOINT_SOURCE", "auto")
+    args = main_module.parse_args(["--input", "mac.mp4"])
+    run = runner.prepare_pitch_keypoints(args, str(env.tmp))
+    assert args.pitch_keypoint_source == "rfdetr_json" and len(env.calls) == 1
+    assert run.summary()["used"] == "rfdetr" and "[UYARI]" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("missing, expected", [("weights", "ağırlığı yok"), ("python", "ortamı"), ("outside", "ağırlığı yok")])
+def test_auto_falls_back_with_one_line_warning(env, monkeypatch, capsys, missing, expected):
+    monkeypatch.setattr(config, "PITCH_KEYPOINT_SOURCE", "auto")
+    if missing == "weights":
+        (env.models / "v7.pth").unlink()
+    elif missing == "python":
+        monkeypatch.setattr(config, "RFDETR_PYTHON_PATH", str(env.tmp / "yok.exe"))
+    else:  # models/ dışındaki ağırlık kabul edilmez
+        (env.tmp / "disarida.pth").write_bytes(b"x")
+        monkeypatch.setattr(config, "RFDETR_PITCH_LOCAL_MODEL_PATH", str(env.tmp / "disarida.pth"))
+    args = main_module.parse_args(["--input", "mac.mp4"])
+    run = runner.prepare_pitch_keypoints(args, str(env.tmp))
+    out = capsys.readouterr().out
+    assert args.pitch_keypoint_source == "yolo_pose" and env.calls == []
+    assert out.count("\n") == 1 and out.startswith("[UYARI]") and expected in out
+    assert run.summary()["used"] == "yolo_pose"
+
+
+@pytest.mark.parametrize("extra, called", [
+    (["--pitch-keypoint-source", "yolo_pose"], False), (["--pitch-keypoints-json", "k.json"], False),
+    (["--pitch-keypoint-source", "rfdetr"], True), (["--no-auto-calibrate"], False),
+])
+def test_explicit_choice_beats_auto(env, monkeypatch, capsys, extra, called):
+    monkeypatch.setattr(config, "PITCH_KEYPOINT_SOURCE", "auto")
+    args = main_module.parse_args(["--input", "mac.mp4", *extra])
+    runner.prepare_pitch_keypoints(args, str(env.tmp))
+    assert bool(env.calls) is called and "[UYARI]" not in capsys.readouterr().out
+
+
 def test_no_auto_calibrate_skips_child_and_json_conflict_exits(env):
     args = _args("--no-auto-calibrate")
     assert runner.prepare_pitch_keypoints(args, str(env.tmp)) is None
@@ -132,7 +181,6 @@ def test_no_auto_calibrate_skips_child_and_json_conflict_exits(env):
 
 @pytest.mark.parametrize("argv, expected", [([], None), (["--pitch-keypoint-source", "rfdetr"], "rfdetr")])
 def test_start_ui_passes_source_to_analysis_env(monkeypatch, argv, expected):
-    import os
     import uvicorn
     from utils import start_ui
 
