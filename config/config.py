@@ -764,6 +764,10 @@ VIDEO_CODEC = "mp4v"
 # ------------------------------------------------------------------
 GENERATE_ANALYTICS_REPORT = True
 ALLOW_PIXEL_FALLBACK_METRICS = False
+# Metre moduna geçmek için hem top hem oyuncu satırlarının en az bu oranında saha (metre)
+# koordinatı olmalı. Metre modu koordinatsız satırları atar; çoğunluk metresizse maçın çoğu
+# kaybolur, o yüzden piksel modunda kalınır.
+CALIBRATION_MIN_COORD_RATIO = 0.5
 POSSESSION_MAX_PLAYER_BALL_DIST_M = 2.5
 POSSESSION_MAX_PLAYER_BALL_DIST_PX = 80.0
 POSSESSION_SMOOTHING_FRAMES = 5
@@ -788,6 +792,10 @@ PASS_MAX_GAP_SEC = 4.0
 PASS_MAX_SPEED_MPS = 42.0
 PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
+# Pasın başlangıcı: kapalıyken pasör-top yakınlığının son görüldüğü kare. Açıkken topun oradan
+# gerçekten ayrıldığı an (uçuş hızından geriye hesap). Duran top pas değildir: pasörün kutusu
+# kaybolsa da top yerinde duruyorsa pas henüz başlamamıştır. VARSAYILAN KAPALI (az etiketle ölçüldü).
+PASS_START_FROM_BALL_DEPARTURE = False
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
 # VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas
