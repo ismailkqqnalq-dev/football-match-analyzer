@@ -73,6 +73,12 @@ def _compute_iou_matrix(boxes_a: np.ndarray, boxes_b: np.ndarray) -> np.ndarray:
     return np.where(union > 0.0, inter_area / np.maximum(union, 1e-12), 0.0)
 
 
+def _is_stale_prediction(time_since_update: int) -> bool:
+    """Tahmin kutusu dışa verilmeyecek kadar eski mi? (config.TRACKER_MAX_PREDICTED_OUTPUT_FRAMES)"""
+    limit = getattr(config, "TRACKER_MAX_PREDICTED_OUTPUT_FRAMES", None)
+    return limit is not None and time_since_update > limit
+
+
 class _KalmanBoxFilter:
     """ByteTrack için 8 durumlu (cx, cy, a, h, vx, vy, va, vh) sabit hızlı Kalman filtresi."""
 
@@ -197,6 +203,7 @@ class _ByteTrackEngine:
         self.high_conf_thresh = float(high_conf_thresh)
         self.low_conf_thresh = float(low_conf_thresh)
         self.new_track_thresh = float(new_track_thresh)
+        self.freeze_lost_size = bool(getattr(config, "TRACKER_FREEZE_LOST_BOX_SIZE", False))
 
         self._kf = _KalmanBoxFilter()
         self.tracks: List[_ByteTrackState] = []
@@ -205,6 +212,29 @@ class _ByteTrackEngine:
     def clear_tracks_keep_id(self) -> None:
         """Aktif track listesini temizler, kimlik çakışmasını önlemek için _next_id'yi korur."""
         self.tracks = []
+
+    def apply_camera_motion(self, step_matrix: np.ndarray) -> None:
+        """İz durumlarını önceki kareden şimdiki kareye taşır (step_matrix: şimdiki -> önceki)."""
+        step = np.asarray(step_matrix, dtype=np.float64)
+        if not np.isfinite(step).all() or abs(np.linalg.det(step)) < 1e-9:
+            return
+        fwd = np.linalg.inv(step)
+        for t in self.tracks:
+            cx, cy = t.mean[:2]
+            u, v, w = fwd @ np.array([cx, cy, 1.0])
+            if w * fwd[2, 2] <= 1e-9:
+                continue
+            u, v = u / w, v / w
+            # Merkez noktasındaki yerel dönüşüm (Jacobian): hız yönünü ve kutu ölçeğini verir
+            jac = (fwd[:2, :2] - np.outer([u, v], fwd[2, :2])) / w
+            scale = float(np.sqrt(abs(np.linalg.det(jac))))
+            block = np.eye(4)
+            block[:2, :2] = jac
+            block[3, 3] = scale
+            full = np.kron(np.eye(2), block)
+            t.mean = full @ t.mean
+            t.mean[:2] = u, v
+            t.covariance = full @ t.covariance @ full.T
 
     def _associate(
         self,
@@ -244,6 +274,8 @@ class _ByteTrackEngine:
     def update(self, person_detections: List[Dict]) -> List[Dict]:
         # 1) Tüm mevcut track'leri 1 adım ileri tahmin et
         for t in self.tracks:
+            if self.freeze_lost_size and t.time_since_update > 0:
+                t.mean[6:8] = 0.0
             t.mean, t.covariance = self._kf.predict(t.mean, t.covariance)
             t.age += 1
             t.time_since_update += 1
@@ -347,7 +379,7 @@ class _ByteTrackEngine:
         # Sadece onaylanmış track'leri standart şemada döndür
         results: List[Dict] = []
         for t in self.tracks:
-            if not t.confirmed:
+            if not t.confirmed or _is_stale_prediction(t.time_since_update):
                 continue
             bbox = (
                 list(map(float, t.last_det_xyxy))
@@ -423,6 +455,7 @@ class PlayerTracker:
         )
         self.max_iou_distance = float(raw_iou)
         self._frame_counter: int = 0
+        self.camera_compensation = bool(getattr(config, "TRACKER_CAMERA_COMPENSATION", False))
         self.tracker = None
         self._bt_engine: Optional[_ByteTrackEngine] = None
 
@@ -488,6 +521,15 @@ class PlayerTracker:
     def reset_on_cut(self) -> None:
         """on_scene_cut() için uyumluluk takma adı."""
         self.on_scene_cut()
+
+    # ----------------------------------------------------------------
+    def apply_camera_motion(self, step_matrix: Optional[np.ndarray]) -> None:
+        """
+        update()'ten önce çağrılır: kamera adımını (şimdiki -> önceki kare) izlere uygular.
+        config.TRACKER_CAMERA_COMPENSATION kapalıysa, adım yoksa ya da DeepSORT'ta etkisizdir.
+        """
+        if self.camera_compensation and step_matrix is not None and self._bt_engine is not None:
+            self._bt_engine.apply_camera_motion(step_matrix)
 
     # ----------------------------------------------------------------
     def _update_deepsort_iou_step(
@@ -634,7 +676,7 @@ class PlayerTracker:
             # is_confirmed(): track'in n_init eşiğini geçip "gerçek" kabul
             # edildiğini belirtir. Onaylanmamış track'leri (henüz kararsız
             # adaylar) çıktıya dahil etmiyoruz.
-            if not track.is_confirmed():
+            if not track.is_confirmed() or _is_stale_prediction(track.time_since_update):
                 continue
 
             l, t, w, h = track.to_ltwh()

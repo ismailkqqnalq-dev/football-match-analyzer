@@ -127,6 +127,8 @@ class CameraMotionTracker:
         # M_t: şu anki karenin piksellerini, kalibrasyon karesinin (kare 0)
         # piksel sistemine eşleyen birikimli matris (float64).
         self.cumulative_matrix: np.ndarray = np.eye(3, dtype=np.float64)
+        # Bu karenin piksellerini bir önceki kareye eşleyen adım (ölçülemediyse None)
+        self.last_step_matrix: Optional[np.ndarray] = None
 
         self.frame_count: int = 0
         self.tracking_lost: bool = False        # geçici takip kaybı veya ana kamera dışı durum
@@ -943,6 +945,7 @@ class CameraMotionTracker:
         self.prev_points = None
         self._prev_flow_scale = (1.0, 1.0)
         self.cumulative_matrix = np.eye(3, dtype=np.float64)
+        self.last_step_matrix = None
         self.frame_count = 0
         self.tracking_lost = False
         self.scene_cut_detected = False
@@ -1089,6 +1092,7 @@ class CameraMotionTracker:
         """
         self.scene_cut_detected = False
         self.recovered_this_frame = False
+        self.last_step_matrix = None
         self.frame_count += 1
 
         pool = _get_task_pool()
@@ -1404,6 +1408,7 @@ class CameraMotionTracker:
                 return None
 
         self.cumulative_matrix = M_valid
+        self.last_step_matrix = step_valid
         self.tracking_lost = False
         self.consecutive_lost_frames = 0
         self._healthy_anchored_frames += 1

@@ -226,6 +226,15 @@ TRACKER_HIGH_CONF_THRESH = 0.45
 TRACKER_LOW_CONF_THRESH = 0.05
 TRACKER_NEW_TRACK_CONF_THRESH = 0.30
 
+# Hayalet kutu ayarları (varsayılan KAPALI). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
+# yaşar; bu kutular boş çimde sürüklenebilir. Son ikisi yalnız ByteTrack'te çalışır.
+# Tahmin kutusu en fazla kaç kare dışa verilsin (None = sınırsız; iz kimliği içeride yine yaşar)
+TRACKER_MAX_PREDICTED_OUTPUT_FRAMES = None
+# Kayıp oyuncunun kutu boyunu dondur (True) ya da son büyüme hızıyla büyütmeye devam et (False)
+TRACKER_FREEZE_LOST_BOX_SIZE = False
+# Kamera dönüşünü/yakınlaşmasını iz konumlarına uygula (tahmin kutusu sahneyle birlikte kayar)
+TRACKER_CAMERA_COMPENSATION = False
+
 # ------------------------------------------------------------------
 # TOP TAKİBİ (BALL TRACKING) AYARLARI
 # ------------------------------------------------------------------
