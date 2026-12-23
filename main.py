@@ -364,6 +364,8 @@ def main():
                         ball_tracker.on_scene_cut()
 
                 # 2) Oyuncu/hakem/kaleci tespitlerine kalıcı track_id ata -- Adım 3
+                if config.TRACKER_CAMERA_COMPENSATION:
+                    player_tracker.apply_camera_motion(motion_tracker.last_step_matrix)
                 tracked_players = player_tracker.update(raw_detections, frame)
 
                 # 3) Topu sönümlenen hızlı tekil takipçiyle izle -- Adım 3
