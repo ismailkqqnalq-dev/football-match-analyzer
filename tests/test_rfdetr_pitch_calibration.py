@@ -423,11 +423,9 @@ def test_rfdetr_calibrator_line_refinement_and_hybrid_compatibility():
 
 
 # ----------------------------------------------------------------------
-# 7. Varsayılan yolo_pose davranışı korunur; CLI rfdetr_json kaynağı çalışır
+# 7. yolo_pose seçiliyken davranış korunur; CLI rfdetr_json kaynağı çalışır
 # ----------------------------------------------------------------------
-def test_main_cli_default_yolo_pose_unchanged_and_rfdetr_json_works(tmp_path, monkeypatch):
-    assert config.PITCH_KEYPOINT_SOURCE == "yolo_pose"
-
+def test_main_cli_yolo_pose_unchanged_and_rfdetr_json_works(tmp_path, monkeypatch):
     args_default = main_module.parse_args([])
     assert args_default.pitch_keypoint_source is None
     assert args_default.pitch_keypoints_json is None
@@ -532,6 +530,8 @@ def test_main_cli_default_yolo_pose_unchanged_and_rfdetr_json_works(tmp_path, mo
 
     monkeypatch.setattr(main_module, "VideoProcessor", DummyVP)
     monkeypatch.setattr(main_module, "ObjectDetector", DummyDetector)
+    monkeypatch.setattr(config, "TRACKER_CAMERA_COMPENSATION", False)  # taklit takipçide apply_camera_motion yok
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     monkeypatch.setattr(main_module, "PlayerTracker", DummyPlayerTracker)
     monkeypatch.setattr(main_module, "BallTracker", DummyBallTracker)
     monkeypatch.setattr(main_module, "TeamClassifier", DummyTeamClassifier)
@@ -540,7 +540,7 @@ def test_main_cli_default_yolo_pose_unchanged_and_rfdetr_json_works(tmp_path, mo
     monkeypatch.setattr(config, "SOURCE_CALIBRATION_POINTS", {})
     monkeypatch.setattr(config, "PITCH_KEYPOINT_SOURCE", "yolo_pose")
 
-    # A) Varsayılan (yolo_pose): AutoPitchCalibrator çağrılmalı, davranış değişmemeli
+    # A) yolo_pose: AutoPitchCalibrator çağrılmalı, davranış değişmemeli
     exported.clear()
     yolo_calls.clear()
     monkeypatch.setattr(

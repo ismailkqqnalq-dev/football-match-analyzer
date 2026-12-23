@@ -151,6 +151,7 @@ def test_t1_main_cli_short_video_prints_insufficient_not_roc_auc(tmp_path, monke
 
     monkeypatch.setattr(main_module, "VideoProcessor", DummyVP)
     monkeypatch.setattr(main_module, "ObjectDetector", DummyObj)
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     monkeypatch.setattr(main_module, "PlayerTracker", DummyObj)
     monkeypatch.setattr(main_module, "BallTracker", DummyObj)
     monkeypatch.setattr(main_module, "TeamClassifier", DummyObj)

@@ -234,12 +234,13 @@ Roboflow API anahtarı yalnızca ortam değişkeniyle verilir, hiçbir dosyaya y
 ### RF-DETR (19 nokta, yarı saha) ile otomatik saha kalibrasyonu
 YOLO-Pose yerine RF-DETR Keypoint Preview (19 nokta, yarı saha şablonu) modeliyle otomatik saha
 kalibrasyonu tek komutla çalışır (ağırlık `models/football_pitch_rfdetr_v7.pth` olarak konur, RF-DETR
-ortamının Python'u `FOOTBALL_RFDETR_PYTHON` ile verilir):
+ortamının Python'u `FOOTBALL_RFDETR_PYTHON` ile verilir). Varsayılan kaynak `auto`'dur: ağırlık ve ortam
+varsa RF-DETR kendiliğinden seçilir, yoksa tek satır uyarıyla eski `yolo_pose` modeli kullanılır. Seçimi elle yapmak için:
 ```powershell
 python main.py --input data\input_videos\mac.mp4 --pitch-keypoint-source rfdetr --export-dir data\exports\mac
 ```
 Arayüzde: `python utils/start_ui.py --pitch-keypoint-source rfdetr` ya da
-`$env:FOOTBALL_PITCH_KEYPOINT_SOURCE = "rfdetr"`. RF-DETR çalışamazsa uyarı verilip eski modele geçilir;
+`$env:FOOTBALL_PITCH_KEYPOINT_SOURCE = "rfdetr"` (eski model için `yolo_pose`). RF-DETR çalışamazsa uyarı verilip eski modele geçilir;
 kullanılan model ve başarı oranı koşu sonunda ve `calibration_summary.json` içinde (`pitch_model`) yazar.
 
 Aynı iş elle iki adımda da yapılabilir. RF-DETR ayrı `venv-tv` (`requirements-tv.txt`) ortamında çalıştığı
@@ -253,7 +254,7 @@ kopyalanmaz (`--weights` veya `FOOTBALL_RFDETR_PITCH_MODEL_PATH` ile verilir, is
    $env:PYTHONIOENCODING = "utf-8"
    venv-tv\Scripts\python utils\pitch_keypoints_rfdetr.py --input data\input_videos\mac.mp4 --output data\exports\pitch_kps.json --weights C:\yol\checkpoint_best_total.pth --step 5 --device cuda
    ```
-2. **Ana ortamda `rfdetr_json` kaynağıyla pipeline'ı çalıştırın** (varsayılan kaynak `yolo_pose` olarak korunur):
+2. **Ana ortamda `rfdetr_json` kaynağıyla pipeline'ı çalıştırın**:
    ```powershell
    python main.py --input data\input_videos\mac.mp4 --pitch-keypoint-source rfdetr_json --pitch-keypoints-json data\exports\pitch_kps.json --export-dir data\exports\mac
    ```
@@ -264,6 +265,12 @@ kopyalanmaz (`--weights` veya `FOOTBALL_RFDETR_PITCH_MODEL_PATH` ile verilir, is
    reddeder ve `HybridPitchCalibrator` üzerinden `pitch_x`/`pitch_y` koordinatlarını doldurur.
    COCO etiketli veri setinde metre/piksel doğruluk ölçümü için `utils/evaluate_rfdetr_pitch.py`
    kullanılabilir.
+
+### RF-DETR (v4b) top adayları
+`config.BALL_PATH_RFDETR_ENABLED = True` yapılınca `main.py`, analizden önce RF-DETR ortamının Python'uyla
+(`FOOTBALL_RFDETR_PYTHON`) top adaylarını üretir; ağırlık `models/football_ball_rfdetr_small.pth` olarak konur.
+Varsayılan kapalıdır. RF-DETR çalışamazsa uyarı verilip eski top yoluyla devam edilir; kullanılan model
+`ball_path_summary.json` içinde (`ball_model`) yazar.
 
 ## TV Yayını Sahne Kesmesi ve Uzun Çekim Kayma (Drift) Dayanıklılığı (Adım 5)
 - **Çok Sinyalli Kesme ve Kademeli Geçiş (Dissolve) Tespiti**: `CameraMotionTracker`, gri/HSV histogram korelasyonu, kenar yoğunluğu, yeşil çim oranı ve optical flow RANSAC inlier oranını birlikte değerlendirerek sert kesmeleri, yakın çekim tekrarları ve kademeli geçişleri (fade/dissolve) yakalar.

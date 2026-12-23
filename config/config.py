@@ -111,9 +111,14 @@ PITCH_KEYPOINT_MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi
 RFDETR_PITCH_MODEL_PATH = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_PATH") or ""
 RFDETR_PITCH_LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_rfdetr_v7.pth")  # "rfdetr" kaynağının ağırlığı (yalnız models/ içinden)
 RFDETR_PYTHON_PATH = os.environ.get("FOOTBALL_RFDETR_PYTHON") or r"C:\football_data\venvs\rfdetr\Scripts\python.exe"
-PITCH_RFDETR_STEP = 5  # "rfdetr" kaynağı her N karede bir nokta üretir
-# "yolo_pose" (varsayılan) | "rfdetr" (v7 noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON)
-PITCH_KEYPOINT_SOURCE = os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") or "yolo_pose"
+# RF-DETR ön geçişlerinin (saha, top) zaman sınırı: taban + çarpan x video süresi; aşılırsa eski modele dönülür
+RFDETR_TIMEOUT_BASE_SEC = 600.0
+RFDETR_TIMEOUT_VIDEO_FACTOR = 4.0
+PITCH_RFDETR_STEP = 20  # "rfdetr" kaynağı her N karede bir nokta üretir; yenileme aralığını (40) bölmeli, 40 ise 2. maçta bozdu
+# "auto" (varsayılan: v7 ağırlığı ve RF-DETR ortamı varsa "rfdetr", yoksa uyarıyla "yolo_pose") | "yolo_pose" |
+# "rfdetr" (v7 noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON). Seçimi modules/pitch_keypoint_runner.py yapar.
+# Üç maçta saha içine düşen oyuncu oranı, yolo_pose -> v7: %35 -> %97, %11 -> %83, %37 -> %90.
+PITCH_KEYPOINT_SOURCE = os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") or "auto"
 PITCH_KEYPOINT_JSON_PATH = os.environ.get("FOOTBALL_PITCH_KEYPOINT_JSON_PATH") or ""
 
 # YOLO çıkarım (inference) çözünürlüğü, FP16 ve batch ayarları
@@ -230,6 +235,15 @@ TRACKER_HIGH_CONF_THRESH = 0.45
 TRACKER_LOW_CONF_THRESH = 0.05
 TRACKER_NEW_TRACK_CONF_THRESH = 0.30
 
+# Hayalet kutu ayarları (varsayılan AÇIK; üç maçta tahmin kutusu %34 -> %13, %23 -> %7, %44 -> %17). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
+# yaşar; bu kutular boş çimde sürüklenebilir. Son ikisi yalnız ByteTrack'te çalışır.
+# Tahmin kutusu en fazla kaç kare dışa verilsin (None = sınırsız; iz kimliği içeride yine yaşar)
+TRACKER_MAX_PREDICTED_OUTPUT_FRAMES = 5
+# Kayıp oyuncunun kutu boyunu dondur (True) ya da son büyüme hızıyla büyütmeye devam et (False)
+TRACKER_FREEZE_LOST_BOX_SIZE = True
+# Kamera dönüşünü/yakınlaşmasını iz konumlarına uygula (tahmin kutusu sahneyle birlikte kayar)
+TRACKER_CAMERA_COMPENSATION = True
+
 # ------------------------------------------------------------------
 # TOP TAKİBİ (BALL TRACKING) AYARLARI
 # ------------------------------------------------------------------
@@ -256,6 +270,14 @@ BALL_PATH_CONF = 0.02          # aday güven eşiği (oyuncu eşiği 0.3'te kal�
 BALL_PATH_MAX_CANDS = 8        # kare başına tutulan en çok aday
 BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) geçiş; 0 = kapalı
 BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
+# Ek aday kaynağı: karolu RF-DETR Small top modeli (v4b). YOLO adaylarına eklenir, yerlerine geçmez; ikinci geçişle
+# aynı karelerde (HI_STRIDE) koşar. Analizden önce RFDETR_PYTHON_PATH ortamında üretilir; ağırlık yalnız models/ içinden kabul edilir.
+BALL_PATH_RFDETR_ENABLED = False
+RFDETR_BALL_MODEL_PATH = (
+    os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_PATH") or os.path.join(MODELS_DIR, "football_ball_rfdetr_small.pth")
+)
+BALL_PATH_RFDETR_CONF = 0.03   # aday eşiği (ham güven)
+BALL_PATH_RFDETR_GAMMA = 2.0   # güven üssü: RF-DETR güvenini YOLO ölçeğine yaklaştırır (conf ** üs)
 # Yol ağırlıkları (BallPathParams alanlarının BALL_PATH_<AD> karşılıkları; yoksa dataclass varsayılanı geçerli)
 
 # ------------------------------------------------------------------
@@ -328,6 +350,37 @@ TEAM_CLASSIFIER_GK_VOTE_WINDOW = 40
 # Video bitiminde K-Means fit edilmeden önceki ilk karelerdeki None takım
 # etiketlerini sonradan öğrenilen track_id -> team eşlemesiyle doldur
 TEAM_CLASSIFIER_BACKFILL_TEAMS = True
+# True: video bitince takımlar, bütün videodan toplanan iz renkleriyle (ton özelliği) bir kez
+# yeniden kurulur ve oyuncu satırlarının takımı bununla değiştirilir. İlk 10 izden kurulan canlı
+# model, farklı renkli tek kişiyi (hakem, yelekli) bir takım sanabiliyor.
+# Varsayılan AÇIK (iz bölmeyle birlikte; TRACKER_* hayalet kutu ayarları iki kolda da açıktı): 24 görülmemiş maçta takım
+# doğruluğu %82,3 -> %92,5, fark +10,2 puan [+5,0, +16,3]; en kötü maç -7,7 puan, %65 altındaki maç 4 -> 1.
+TEAM_CLASSIFIER_FINAL_RECLUSTER = True
+TEAM_CLASSIFIER_FINAL_CLUSTERS = 3        # iki takım + aykırı renkler; en ağır iki küme takımdır
+TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE = 10  # iz başına kaç gerçek (tahmin olmayan) kutuda bir renk örneği alınır
+TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 64    # iz başına üst sınır; dolunca örnekler seyreltilir
+# Işık değişimi (gün batımı, projektör, bulut): karelerin ortalama tonu bu kadar farklıysa o kareler ayrı kümelenir.
+# Kanıtı zayıf: ayar yarısında katkısı sıfıra yakın (orada ışığı çok değişen maç yok). Kararı kontrol yarısındaki
+# tek maç verdi (p4PBghOqYi0: %80,0 -> %98,9); bedeli oZr5rOzzJ6w: %66,2 -> %60,0. Bağımsız kanıt yeni sınavda.
+TEAM_CLASSIFIER_LIGHT_CHANGE = 12.0
+TEAM_CLASSIFIER_LIGHT_STRIDE = 25         # kaç karede bir ışık ölçülür
+TEAM_CLASSIFIER_LIGHT_MIN_TRACKS = 8      # daha az iz görülen ışık bölümü ayrı kümelenmez
+# En ağır iki kümenin renk farkı bundan azsa ikisi aynı formadır (ör. güneşte ve gölgede beyaz).
+# Ayar yarısındaki kazancın tamamı tek maçtan (RHz5BwVCTyU).
+TEAM_CLASSIFIER_MIN_KIT_DISTANCE = 6.0
+# True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
+# track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
+# o anda kutu başka bir kişiyle örtüşmüş ya da oyuncu kaybolmuşsa bölünür (güneş/gölge geçişi bölmesin).
+# Varsayılan AÇIK: 14 görülmüş maçta etiketli kırpıntı doğruluğu 580 -> 596 / 641 (10 maç arttı, 1 düştü);
+# görülmemiş maç sınavı TEAM_CLASSIFIER_FINAL_RECLUSTER ile birlikte yapıldı (sonuç yukarıda).
+TEAM_CLASSIFIER_SPLIT_TRACKS = True
+TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE = 5   # iz başına kaç gerçek kutuda bir renk örneği alınır
+TEAM_CLASSIFIER_SPLIT_PENALTY = 3.0       # renk değişimi en az bu kadar net örnekle kanıtlanmalı (aradaki parça: iki katı)
+TEAM_CLASSIFIER_SPLIT_MIN_OVERLAP = 0.3   # örtüşme: kesişim / küçük kutunun alanı
+TEAM_CLASSIFIER_SPLIT_LOST_FRAMES = 10    # iz bu kadar kare gerçek kutusuz kaldıysa "kayboldu" sayılır
+# Küçük takımın oyuncu-kare payı bunun altındaysa "takımlar ayrılamadı" uyarısı verilir.
+# 24 maçta canlı modelin payı 4 bozuk maçta 0.09-0.21, diğer 20 maçta en az 0.31. Karışık ama dengeli kümeyi yakalamaz.
+TEAM_CLASSIFIER_MIN_TEAM_SHARE = 0.25
 
 # K-Means'i "fit" etmeden (eğitmeden) önce en az kaç FARKLI oyuncunun (track_id)
 # forma rengi örneği toplanmalı? Çok erken fit edersek (örn. sadece 2-3 oyuncu
@@ -739,6 +792,10 @@ VIDEO_CODEC = "mp4v"
 # ------------------------------------------------------------------
 GENERATE_ANALYTICS_REPORT = True
 ALLOW_PIXEL_FALLBACK_METRICS = False
+# Metre moduna geçmek için hem top hem oyuncu satırlarının en az bu oranında saha (metre)
+# koordinatı olmalı. Metre modu koordinatsız satırları atar; çoğunluk metresizse maçın çoğu
+# kaybolur, o yüzden piksel modunda kalınır.
+CALIBRATION_MIN_COORD_RATIO = 0.5
 POSSESSION_MAX_PLAYER_BALL_DIST_M = 2.5
 POSSESSION_MAX_PLAYER_BALL_DIST_PX = 80.0
 POSSESSION_SMOOTHING_FRAMES = 5
@@ -763,6 +820,10 @@ PASS_MAX_GAP_SEC = 4.0
 PASS_MAX_SPEED_MPS = 42.0
 PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
+# Pasın başlangıcı: kapalıyken pasör-top yakınlığının son görüldüğü kare. Açıkken topun oradan
+# gerçekten ayrıldığı an (uçuş hızından geriye hesap). Duran top pas değildir: pasörün kutusu
+# kaybolsa da top yerinde duruyorsa pas henüz başlamamıştır. VARSAYILAN KAPALI (az etiketle ölçüldü).
+PASS_START_FROM_BALL_DEPARTURE = False
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
 # VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas
@@ -832,6 +893,7 @@ SECURITY_MODEL_SHA256 = os.environ.get("FOOTBALL_MODEL_SHA256") or None
 SECURITY_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_PITCH_MODEL_SHA256") or None
 SECURITY_RFDETR_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_SHA256") or None
 SECURITY_RFDETR_PLAYER_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PLAYER_MODEL_SHA256") or None
+SECURITY_RFDETR_BALL_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_SHA256") or None
 SECURITY_ALLOWED_OFFICIAL_YOLO_BASENAMES = {
     "yolov8n.pt", "yolov8s.pt", "yolov8m.pt", "yolov8l.pt", "yolov8x.pt",
     "yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt",

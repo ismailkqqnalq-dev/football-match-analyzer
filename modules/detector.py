@@ -137,6 +137,7 @@ class ObjectDetector:
         self._ball_hi_imgsz = 0
         self._ball_hi_stride = 1
         self.wants_ball_hires = False
+        self.rfdetr_ball_boxes: Optional[Dict[int, np.ndarray]] = None  # modules/ball_candidate_runner.py doldurur
 
         raw_targets = target_class_ids if target_class_ids is not None else config.TARGET_CLASS_IDS
         self.target_class_ids = {int(k): str(v) for k, v in raw_targets.items()}
@@ -206,6 +207,24 @@ class ObjectDetector:
             merged = list(getattr(detections[k], "ball_candidates", []))
             merged += [d for d in extra if d["class_name"] == config.BALL_CLASS_NAME]
             detections[k].ball_candidates = self._merge_ball_candidates(merged, self._ball_cand_max)
+
+    def add_rfdetr_ball_candidates(self, frame_indices: List[int], detections: List[List[Dict]]) -> None:
+        """`hi_stride`'a denk gelen karelerde önceden üretilmiş RF-DETR top adaylarını YOLO adaylarına ekler."""
+        ball_id = self._ball_class_ids()[0]
+        for f_idx, dets in zip(frame_indices, detections):
+            if f_idx % self._ball_hi_stride:
+                continue
+            merged = list(getattr(dets, "ball_candidates", []))
+            for *box, conf in self.rfdetr_ball_boxes.get(f_idx, ()):
+                merged.append({
+                    "bbox": [float(v) for v in box],
+                    "class_id": ball_id,
+                    "class_name": config.BALL_CLASS_NAME,
+                    "confidence": round(float(conf) ** config.BALL_PATH_RFDETR_GAMMA, 4),
+                    "track_id": None,
+                    "team": None,
+                })
+            dets.ball_candidates = self._merge_ball_candidates(merged, self._ball_cand_max)
 
     # ----------------------------------------------------------------
     def _validate_model_names(self) -> None:
@@ -574,6 +593,8 @@ def iter_frame_detections(
             dets = [detector.detect_frame(images[0])]
         if getattr(detector, "wants_ball_hires", None) is True:
             detector.add_hires_ball_candidates([i for i, _ in batch], images, dets)
+        if getattr(detector, "rfdetr_ball_boxes", None) is not None:
+            detector.add_rfdetr_ball_candidates([i for i, _ in batch], dets)
         return dets
 
     def _emit(batch, detections):

@@ -501,6 +501,7 @@ def test_main_step8_integration_and_no_ml_flag(tmp_path, monkeypatch):
 
     monkeypatch.setattr(main_module, "VideoProcessor", DummyVP)
     monkeypatch.setattr(main_module, "ObjectDetector", DummyDetector)
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_RECLUSTER", False)  # taklit sınıflandırıcıda recluster_teams yok
     monkeypatch.setattr(main_module, "PlayerTracker", DummyTracker)
     monkeypatch.setattr(main_module, "BallTracker", DummyTracker)
     monkeypatch.setattr(main_module, "TeamClassifier", DummyTeamClassifier)

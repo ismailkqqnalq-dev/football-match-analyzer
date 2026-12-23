@@ -42,11 +42,36 @@ from typing import Deque, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
-from sklearn.cluster import KMeans
+from sklearn.cluster import AgglomerativeClustering, KMeans
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 
+
+
+def relabel_players(dets: List[Dict], team_map: Dict[str, str]) -> List[Dict]:
+    """
+    Oyuncu kayıtlarının takımını `team_map` (metin iz kimliği -> takım) ile yerinde değiştirir; top, kaleci ve
+    hakem kayıtlarına dokunmaz. Gerçek hakem izleri haritada yoktur (bkz. `recluster_teams`); haritadaki izin
+    "Referee" yazılı oyuncu kaydı, tespitin bir an hakem sanmasından kalmadır ve düzeltilir.
+    """
+    for det in dets:
+        team = team_map.get(str(det.get("track_id")))
+        if (
+            team is not None
+            and det.get("class_name") not in (config.BALL_CLASS_NAME, "goalkeeper", "referee")
+        ):
+            det["team"] = team
+    return dets
+
+
+def split_track_ids(dets: List[Dict], splits: Dict[str, List[Tuple[int, int]]], frame_idx: Optional[int] = None) -> List[Dict]:
+    """Bölünen izlerin kayıtlarına parçanın yeni `track_id`'sini yazar (bkz. `TeamClassifier.track_splits`)."""
+    for det in dets:
+        for start, new_id in splits.get(str(det.get("track_id")), ()):
+            if int(det["frame_idx"] if frame_idx is None else frame_idx) >= start:
+                det["track_id"] = new_id
+    return dets
 
 
 @functools.lru_cache(maxsize=8)
@@ -131,6 +156,21 @@ class TeamClassifier:
         self._team_x_ema: Dict[str, Dict[str, float]] = {}  # uzay ("pitch"/"pixel") -> takım -> x
         self._gk_vote_history: Dict[int, Deque[str]] = {}
         self._locked_gk_tracks: set = set()
+
+        # Video sonu yeniden kümeleme: iz -> [gözlem sayısı, örnekleme adımı, [(ışık ölçümü sırası, ton), ...]]
+        self._final_samples: Dict[int, list] = {}
+        self._class_counts: Dict[int, List[int]] = {}  # iz -> [bütün kutular, tespitin hakem dediği kutular]
+        self._n_frames: int = 0
+        self._light_log: List[np.ndarray] = []         # her LIGHT_STRIDE karede bir bütün karenin tonu
+        self.team_separation: Optional[Dict] = None
+
+        # İz bölme (TEAM_CLASSIFIER_SPLIT_TRACKS). `frame_idx`i her kareden önce çağıran günceller.
+        self.frame_idx: int = 0
+        self.track_splits: Dict[str, List[Tuple[int, int]]] = {}  # iz -> [(başlangıç karesi, yeni track_id), ...]
+        self._split_samples: Dict[int, list] = {}  # iz -> [gözlem sayısı, [(kare, son belirsiz kare, ışık ölçümü sırası, ton), ...]]
+        self._last_seen: Dict[int, int] = {}       # iz -> son gerçek kutunun karesi
+        self._last_unsure: Dict[int, int] = {}     # iz -> kutunun son örtüştüğü ya da izin son kaybolduğu kare
+        self._max_track_id: int = 0
 
         # K-Means modeli ve küme->rol haritası
         self.kmeans: Optional[KMeans] = None
@@ -250,11 +290,13 @@ class TeamClassifier:
         ], dtype=np.float32)
 
     # ----------------------------------------------------------------
-    def extract_jersey_color(self, frame: np.ndarray, bbox: List[float]) -> Optional[np.ndarray]:
+    def extract_jersey_color(
+        self, frame: np.ndarray, bbox: List[float], tone: Optional[bool] = None
+    ) -> Optional[np.ndarray]:
         """
         Bir oyuncunun bounding box'ından forma görünüm betimleyicisi çıkarır.
 
-        `TEAM_CLASSIFIER_TONE_FEATURE` açıkken: ön planın ortalama rengi
+        `tone` (verilmezse `TEAM_CLASSIFIER_TONE_FEATURE`) açıkken: ön planın ortalama rengi
         (3 boyut, bkz. `_tone_feature`). Histogram, nötr renkleri (beyaz/gri) tam kutu sınırında
         böldüğü için beyaz forma açık maviyle karışıyordu.
 
@@ -265,6 +307,8 @@ class TeamClassifier:
           - [40..55]: 4x4 2B LAB (a, b) kromatik histogram
           - [56..59]: 4 kutulu normalize parlaklık (L) dağılımı (akromatik beyaz/siyah ayrımı için)
         """
+        if tone is None:
+            tone = config.TEAM_CLASSIFIER_TONE_FEATURE
         x1, y1, x2, y2 = map(int, bbox)
         h, w = frame.shape[:2]
 
@@ -293,7 +337,7 @@ class TeamClassifier:
         pixels_lab = jersey_crop_lab.reshape(-1, 3).astype(np.float32)
         pixels_cs = pixels_lab if self.color_space.upper() == "LAB" else pixels_bgr
 
-        if config.TEAM_CLASSIFIER_TONE_FEATURE:
+        if tone:
             if float(np.linalg.norm(pixels_lab.std(axis=0))) < config.TEAM_CLASSIFIER_MIN_CROP_CONTRAST:
                 return None  # boş kutu: yalnız çim, renk kümelerini bozar
 
@@ -307,7 +351,7 @@ class TeamClassifier:
                 cv2.COLOR_BGR2LAB,
             ).reshape(-1, 3).astype(np.float32)
 
-        if config.TEAM_CLASSIFIER_TONE_FEATURE and len(fg_lab):
+        if tone and len(fg_lab):
             return self._tone_feature(fg_lab.mean(axis=0))
 
         n_fg = float(len(fg_bgr))
@@ -665,6 +709,11 @@ class TeamClassifier:
         """
         gk_dets: List[Dict] = []
         outfield_dets: List[Dict] = []
+        split_on = config.TEAM_CLASSIFIER_FINAL_RECLUSTER and config.TEAM_CLASSIFIER_SPLIT_TRACKS
+        if config.TEAM_CLASSIFIER_FINAL_RECLUSTER:
+            self._note_light_and_classes(tracked_players, frame)
+        if split_on:
+            self._note_unsure_tracks(tracked_players)
 
         for det in tracked_players:
             track_id = det.get("track_id")
@@ -688,6 +737,11 @@ class TeamClassifier:
                 continue
 
             outfield_dets.append(det)
+            # Takibin yalnız tahmin ettiği kutuda oyuncu görülmedi: rengi arka plandır, ağırlığa da girmez
+            if config.TEAM_CLASSIFIER_FINAL_RECLUSTER and not det.get("is_predicted"):
+                self._collect_final_sample(track_id, frame, det["bbox"])
+                if split_on:
+                    self._collect_split_sample(track_id, frame, det["bbox"])
 
             # --- 1) ÖNBELLEK KONTROLÜ + PERİYODİK YENİLEME / ÇOĞUNLUK OYLAMASI ---
             if track_id in self.team_assignment:
@@ -802,6 +856,224 @@ class TeamClassifier:
                     if avg_color is not None:
                         predicted_cluster = self._predict_cluster(avg_color)
                         team_map[track_id] = self.cluster_role_map[predicted_cluster]
+        return team_map
+
+    # ----------------------------------------------------------------
+    def _note_light_and_classes(self, dets: List[Dict], frame: np.ndarray):
+        """Video sonu kümelemesi için karenin ışığını (seyrek) ve izlerin kaç kez hakem sanıldığını not eder."""
+        if self._n_frames % config.TEAM_CLASSIFIER_LIGHT_STRIDE == 0:
+            small = np.ascontiguousarray(frame[::10, ::10])
+            self._light_log.append(self._tone_feature(cv2.cvtColor(small, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)))
+        self._n_frames += 1
+        for det in dets:
+            if det.get("track_id") is not None:
+                counts = self._class_counts.setdefault(det["track_id"], [0, 0])
+                counts[0] += 1
+                counts[1] += det.get("class_name") == "referee"
+
+    def _is_referee_track(self, track_id: int) -> bool:
+        """
+        Kutularının çoğuna tespit "hakem" dediyse hakemdir. Tek bir yanlış hakem tespiti canlı etiketi kalıcı
+        "Referee" yapabildiğinden canlı etikete yalnız tespit hiç hakem demediyse (renk kümesi dediyse) uyulur.
+        """
+        n_boxes, n_referee = self._class_counts.get(track_id, (0, 0))
+        if n_referee:
+            return n_referee >= 0.5 * n_boxes
+        return self.team_assignment.get(track_id) == "Referee"
+
+    def _light_groups(self) -> np.ndarray:
+        """Işık ölçümlerini benzer ışığa göre gruplar (ölçüm -> grup); grup bir zaman aralığı olmak zorunda değildir."""
+        log = np.array(self._light_log)
+        step = len(log) // 1000 + 1  # uzun maçta bellek: en çok ~1000 ölçüm gruplanır
+        if len(log[::step]) < 2:
+            return np.zeros(max(len(log), 1), dtype=int)
+        labels = AgglomerativeClustering(
+            n_clusters=None, linkage="average", distance_threshold=config.TEAM_CLASSIFIER_LIGHT_CHANGE
+        ).fit_predict(log[::step])
+        return labels[np.arange(len(log)) // step]
+
+    # ----------------------------------------------------------------
+    def _collect_final_sample(self, track_id: int, frame: np.ndarray, bbox: List[float]):
+        """Video sonu kümelemesi için izden seyrek ve üst sınırlı ton örneği biriktirir."""
+        rec = self._final_samples.setdefault(
+            track_id, [0, max(1, int(config.TEAM_CLASSIFIER_FINAL_SAMPLE_STRIDE)), []]
+        )
+        rec[0] += 1
+        if (rec[0] - 1) % rec[1]:
+            return
+        feat = self.extract_jersey_color(frame, bbox, tone=True)
+        if feat is None:
+            return
+        rec[2].append((len(self._light_log) - 1, feat))
+        if len(rec[2]) > config.TEAM_CLASSIFIER_FINAL_MAX_SAMPLES:
+            del rec[2][1::2]  # bütün maça yayılı kalsın: yarısını at, adımı ikiye katla
+            rec[1] *= 2
+
+    # ----------------------------------------------------------------
+    def _note_unsure_tracks(self, dets: List[Dict]):
+        """Takip numarasının başkasına kayabileceği anları not eder: kutu örtüşmesi ya da izin kaybolup dönmesi."""
+        dets = [d for d in dets if d.get("track_id") is not None]
+        if not dets:
+            return
+        x1, y1, x2, y2 = np.array([d["bbox"] for d in dets], dtype=np.float64).T
+        inter = (np.clip(np.minimum(x2[:, None], x2) - np.maximum(x1[:, None], x1), 0, None)
+                 * np.clip(np.minimum(y2[:, None], y2) - np.maximum(y1[:, None], y1), 0, None))
+        area = np.maximum((x2 - x1) * (y2 - y1), 1.0)
+        overlap = inter / np.minimum(area[:, None], area)
+        np.fill_diagonal(overlap, 0.0)
+        for det, unsure in zip(dets, overlap.max(axis=1) >= config.TEAM_CLASSIFIER_SPLIT_MIN_OVERLAP):
+            tid = det["track_id"]
+            self._max_track_id = max(self._max_track_id, int(tid))
+            if not det.get("is_predicted"):
+                last = self._last_seen.get(tid, self.frame_idx)
+                unsure = unsure or self.frame_idx - last >= config.TEAM_CLASSIFIER_SPLIT_LOST_FRAMES
+                self._last_seen[tid] = self.frame_idx
+            if unsure:
+                self._last_unsure[tid] = self.frame_idx
+
+    def _collect_split_sample(self, track_id: int, frame: np.ndarray, bbox: List[float]):
+        """İz bölme için sık ton örneği biriktirir (kısa el değiştirmeler `_final_samples` adımında görünmez)."""
+        rec = self._split_samples.setdefault(track_id, [0, []])
+        rec[0] += 1
+        if (rec[0] - 1) % max(1, int(config.TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE)):
+            return
+        feat = self.extract_jersey_color(frame, bbox, tone=True)
+        if feat is not None:
+            rec[1].append((self.frame_idx, self._last_unsure.get(track_id, -1), len(self._light_log) - 1, feat))
+
+    @staticmethod
+    def _team_path(score: np.ndarray, may_switch: np.ndarray, penalty: float) -> np.ndarray:
+        """
+        Örnek başına takım (0/1): renk puanına (-1: takım 0, +1: takım 1) en iyi uyan, takım değiştirmenin
+        `penalty` ödediği ve yalnız `may_switch[i]` iken (i-1 -> i) mümkün olduğu yol (Viterbi).
+        """
+        n = len(score)
+        miss = np.stack([(1.0 + score) / 2.0, (1.0 - score) / 2.0], axis=1)
+        cost, switched = miss[0].copy(), np.zeros((n, 2), dtype=bool)
+        for i in range(1, n):
+            other = cost[::-1] + (penalty if may_switch[i] else np.inf)
+            switched[i] = other < cost
+            cost = np.minimum(cost, other) + miss[i]
+        path = np.empty(n, dtype=int)
+        path[-1] = int(cost.argmin())
+        for i in range(n - 1, 0, -1):
+            path[i - 1] = 1 - path[i] if switched[i, path[i]] else path[i]
+        return path
+
+    def _split_tracks(self, tids: List[int], centers: np.ndarray, names: Tuple[str, str]) -> Dict[str, str]:
+        """
+        Rakibe geçen izleri böler: `track_splits`i doldurur, bölünen izlerin parça başına takımını döndürür.
+        `centers[i]`: i. ışık ölçümü sırasında iki takımın merkezi.
+        """
+        teams: Dict[str, str] = {}
+        for tid in tids:
+            samples = self._split_samples.get(tid, (0, ()))[1]
+            if len(samples) < 2:
+                continue
+            frames, unsure = (np.array([s[i] for s in samples]) for i in (0, 1))
+            feats = np.array([s[3] for s in samples], dtype=np.float64)
+            pair = centers[[s[2] for s in samples]]
+            axis = pair[:, 1] - pair[:, 0]
+            score = np.clip(2.0 * ((feats - pair.mean(axis=1)) * axis).sum(axis=1)
+                            / np.maximum((axis ** 2).sum(axis=1), 1e-9), -1.0, 1.0)
+            # Örneklerin yanındaki birer komşu da sayılır: renk, örtüşme bitince netleşir
+            idx = np.arange(len(frames))
+            may_switch = unsure[np.minimum(idx + 1, idx[-1])] >= frames[np.maximum(idx - 2, 0)]
+            path = self._team_path(score, may_switch, float(config.TEAM_CLASSIFIER_SPLIT_PENALTY))
+            cuts = np.flatnonzero(np.diff(path)) + 1
+            if not len(cuts):
+                continue
+            teams[str(tid)] = names[path[0]]
+            parts = self.track_splits[str(tid)] = []
+            for c in cuts:
+                self._max_track_id += 1
+                parts.append((int(frames[c]), self._max_track_id))
+                teams[str(self._max_track_id)] = names[path[c]]
+        return teams
+
+    # ----------------------------------------------------------------
+    @staticmethod
+    def _team_centers(feats: np.ndarray, weights: np.ndarray) -> Optional[np.ndarray]:
+        """
+        Ağırlıklı K-Means'in iki takım merkezi (koyu önce): en ağır iki küme. İkisi neredeyse aynı renkse tek
+        takımın iki tonudur; ikinci takım üçüncü kümedir. Renk çeşidi yetmezse None.
+        """
+        k = min(int(config.TEAM_CLASSIFIER_FINAL_CLUSTERS), len(np.unique(feats, axis=0)))
+        if k < 2:
+            return None
+        km = KMeans(n_clusters=k, n_init=10, random_state=42).fit(feats, sample_weight=weights)
+        order = np.argsort(-np.bincount(km.labels_, weights=weights, minlength=k))
+        centers = km.cluster_centers_[order]
+        same_kit = np.linalg.norm(centers[0] - centers[1]) < config.TEAM_CLASSIFIER_MIN_KIT_DISTANCE
+        pair = centers[[0, 2 if k > 2 and same_kit else 1]]
+        return pair[np.argsort(pair[:, 0], kind="stable")]
+
+    def recluster_teams(self) -> Dict[str, str]:
+        """
+        Takımları bütün videonun iz renkleriyle bir kez yeniden kurar. Işığı belirgin değişen bölümler ayrı
+        kümelenir (aynı kırmızı, karanlıkta siyaha yakın görünür); bölümler, iki takım arasındaki renk farkının
+        yönüyle eşlenir: ışık iki takımı birlikte kaydırır, fark korunur. Koyu olan "Team A"dır; canlı adlarla
+        çoğunlukla ters düşerse adlar değişir (kilitli kaleciler canlı adı taşıyor). Kilitli kaleci ve hakem
+        izleri haritaya girmez. Veri yetmezse boş harita döner (canlı etiketler kalır).
+        """
+        tids = [tid for tid, rec in self._final_samples.items()
+                if rec[2] and tid not in self._locked_gk_tracks and not self._is_referee_track(tid)]
+        light = self._light_groups()
+        parts = []  # (iz sırası, ışık grubu, ağırlık, ton medyanı)
+        for i, tid in enumerate(tids):
+            n_seen, _, samples = self._final_samples[tid]
+            groups = light[[idx for idx, _ in samples]]
+            tones = np.array([tone for _, tone in samples], dtype=np.float64)
+            for g in np.unique(groups):
+                parts.append((i, g, n_seen * float(np.mean(groups == g)), np.median(tones[groups == g], axis=0)))
+        track, group, part_w = (np.array([p[j] for p in parts]) for j in range(3))
+        feats = np.array([p[3] for p in parts], dtype=np.float64)
+
+        # Az oyuncu görülen ışık grubu kendi başına kümelenemez: en kalabalık gruba katılır
+        group_w = {g: part_w[group == g].sum() for g in np.unique(group)}
+        main = max(group_w, key=group_w.get, default=0)
+        for g, w in group_w.items():
+            if (group == g).sum() < config.TEAM_CLASSIFIER_LIGHT_MIN_TRACKS or w < 0.1 * part_w.sum():
+                group[group == g], light[light == g] = main, main
+        light[~np.isin(light, group)] = main
+
+        centers = {g: self._team_centers(feats[group == g], part_w[group == g]) for g in np.unique(group)}
+        if centers.get(main) is None:
+            share, team_map = 0.0, {}
+        else:
+            axis = centers[main][1] - centers[main][0]
+            for g, c in centers.items():
+                if c is None:
+                    centers[g] = centers[main]
+                elif (c[1] - c[0]) @ axis < 0:
+                    centers[g] = c[::-1]
+            dist = np.linalg.norm(feats[:, None] - np.array([centers[g] for g in group]), axis=2)
+            lean = (dist[:, 0] - dist[:, 1]) / np.maximum(dist.sum(axis=1), 1e-9)  # -1: takım 0, +1: takım 1
+            is_b = (np.bincount(track, weights=lean * part_w) > 0).astype(int)
+            weights = np.array([self._final_samples[tid][0] for tid in tids], dtype=np.float64)
+            live = self.get_team_map()
+            same = np.array([{"Team A": -1, "Team B": 1}.get(live.get(tid), 0) for tid in tids]) * (2 * is_b - 1)
+            names = ("Team A", "Team B")
+            if (same * weights).sum() < 0:
+                is_b = 1 - is_b
+                names = names[::-1]
+            share_b = float(weights[is_b == 1].sum() / weights.sum())
+            share = min(share_b, 1.0 - share_b)
+            team_map = {str(tid): "Team B" if b else "Team A" for tid, b in zip(tids, is_b)}
+            if config.TEAM_CLASSIFIER_SPLIT_TRACKS:
+                team_map.update(self._split_tracks(tids, np.array([centers[g] for g in light]), names))
+                print(f"[TeamClassifier] İz bölme: {len(self.track_splits)} iz, forma rengi rakibe geçtiği anda bölündü.")
+
+        ok = share >= config.TEAM_CLASSIFIER_MIN_TEAM_SHARE
+        self.team_separation = {"status": "ok" if ok else "failed", "smaller_team_share": round(share, 3)}
+        if not ok:
+            self.team_separation["warning"] = (
+                f"Takımlar ayrılamadı: küçük takım, oyuncu görüntülerinin yalnız %{100 * share:.0f}'i. "
+                "Pas, sahiplik ve diğer takım istatistiklerine güvenmeyin."
+            )
+            print(f"\n[TeamClassifier] UYARI: {self.team_separation['warning']}\n")
+        else:
+            print(f"[TeamClassifier] Takımlar bütün videodan yeniden kuruldu: {len(tids)} iz, küçük takım payı %{100 * share:.0f}.")
         return team_map
 
 

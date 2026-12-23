@@ -23,6 +23,12 @@ def _get_human_class_names() -> set:
     return set(getattr(config, "HUMAN_CLASS_NAMES", ())) | {"person"}
 
 
+def _has_enough_pitch_coords(has_valid_pitch: np.ndarray, rows: np.ndarray) -> bool:
+    """`rows` satırlarının en az CALIBRATION_MIN_COORD_RATIO kadarında metre koordinatı var mı (satır yoksa False)."""
+    n = int(rows.sum())
+    return n > 0 and int((has_valid_pitch & rows).sum()) >= config.CALIBRATION_MIN_COORD_RATIO * n
+
+
 def _clean_str(val: Any) -> Optional[str]:
     """NaN / None / boş değerleri güvenli biçimde None'a normalize eder."""
     if val is None:

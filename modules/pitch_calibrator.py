@@ -1237,7 +1237,9 @@ class HybridPitchCalibrator:
         h = cv2.getPerspectiveTransform(
             self._blend_quad_img.astype(np.float32), p.astype(np.float32)
         )
-        return self._normalize_matrix(np.asarray(h, dtype=np.float64))
+        # getPerspectiveTransform işareti h33=1 ile sabitler; ufuk kadrajdayken sahayı "kameranın arkasında" bırakır
+        h = self._canonical_sign(np.asarray(h, dtype=np.float64), self._blend_frame_shape)
+        return self._normalize_matrix(h)
 
     def _advance_active_blend(self) -> bool:
         """Aktif geçişi bir adım ilerletir; bu karede geçiş tablosu kullanıldıysa True."""

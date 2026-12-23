@@ -501,3 +501,22 @@ def test_p3_4_raw_jump_not_smeared_by_smoothing(tmp_path):
     assert summary_path is not None
     df = pd.read_csv(summary_path)
     assert float(df.loc[0, "max_speed_kmh"]) < 25.0
+
+
+def test_soft_blend_keeps_visible_side_positive_when_horizon_is_in_frame():
+    """Ufuk çizgisi kadrajdayken geçiş tablosu ters işaretli çıkıp sahadaki noktaları geçersiz kılmamalı."""
+    # Ufuk y=100 pikselde: sol üst köşe (0, 0) ufkun üstünde, kare merkezi altında kalır
+    h_true = np.array([[0.05, 0.0, -20.0], [0.0, 0.1, 0.0], [0.0, 0.01, -1.0]])
+    shape = (FRAME_H, FRAME_W, 3)
+    pt = PerspectiveTransformer()
+    hybrid = HybridPitchCalibrator(NoisyKeypointCalibrator(sigma_px=0.0, seed=1), FakeFlow(), pt)
+    quad = hybrid.reference_quad(shape)
+    p = hybrid._project(h_true, quad)
+    assert np.isfinite(p).all()
+    hybrid._blend_quad_img, hybrid._blend_p0, hybrid._blend_p1 = quad, p, p
+    hybrid._blend_frame_shape = shape
+
+    h = hybrid.blend_matrix(0.5)
+    got = pt.transform_point(640.0, 520.0, homography_matrix=h)
+    assert got is not None
+    assert got == pytest.approx(tuple(hybrid._project(h_true, PLAYER_PX)[0]), abs=1e-3)

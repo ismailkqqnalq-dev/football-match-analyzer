@@ -4,6 +4,7 @@ import sqlite3
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from config import config
 from modules import ball_path as bp
@@ -221,3 +222,20 @@ def test_hires_pass_disables_itself_on_oom():
     det.device = "cpu"
     det.enable_ball_candidates(0.02, 8, hi_imgsz=1600)
     assert det.wants_ball_hires is False
+
+
+def test_rfdetr_top_adaylari_yoloya_eklenir(monkeypatch):
+    from modules import detector as dm
+
+    det = _detector(monkeypatch, enable=True)
+    det.enable_ball_candidates(0.02, 3, hi_stride=2)
+    det.rfdetr_ball_boxes = {0: np.array([[1290.0, 460.0, 1300.0, 470.0, 0.5]])}
+    frame = np.zeros((4, 4, 3), np.uint8)
+    monkeypatch.setattr(det, "detect_batch", lambda imgs: [det._parse_result(_result()) for _ in imgs], raising=False)
+    rows = list(dm.iter_frame_detections(((i, frame) for i in range(2)), det, 2, prefetch_batches=0))
+    ek = rows[0][2].ball_candidates
+    # YOLO adayları durur; RF-DETR adayı eklenir, güven üsle ölçeklenir
+    assert [c["confidence"] for c in ek] == [0.9, 0.25, 0.1]
+    assert ek[1]["bbox"] == [1290.0, 460.0, 1300.0, 470.0]
+    assert [c["confidence"] for c in rows[1][2].ball_candidates] == [0.9, 0.1]
+    assert [d["bbox"] for d in rows[0][2]] == [d["bbox"] for d in rows[1][2]]  # oyuncu/top listesi değişmez

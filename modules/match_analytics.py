@@ -35,6 +35,7 @@ from modules.advanced_stats import compute_advanced_passing_stats
 from modules.analytics_common import (
     _get_human_class_names,
     _bool_mask,
+    _has_enough_pitch_coords,
     _compact_bool_series,
     _encode_clean_strings,
 )
@@ -416,7 +417,10 @@ class MatchAnalyzer:
         has_pitch_players = bool((has_valid_pitch & is_player).any())
         has_pitch_ball = bool((has_valid_pitch & is_ball).any())
         has_any_ball = bool(is_ball.any())
-        is_calibrated = bool(has_pitch_players and (has_pitch_ball or not has_any_ball))
+        # Birkaç metreli satır bütün maçı metre moduna çevirmesin: iki sınıfta da en az oran aranır
+        is_calibrated = _has_enough_pitch_coords(has_valid_pitch, is_player) and (
+            not has_any_ball or _has_enough_pitch_coords(has_valid_pitch, is_ball)
+        )
         return has_pitch_players, has_pitch_ball, is_calibrated
 
     # ----------------------------------------------------------------
@@ -880,6 +884,40 @@ class MatchAnalyzer:
         return [spells[k] for k in keep_idx]
 
     # ----------------------------------------------------------------
+    def _ball_departure(
+        self, s1: Dict[str, Any], s2: Dict[str, Any], fids: np.ndarray, xs: np.ndarray, ys: np.ndarray
+    ) -> Tuple[int, int]:
+        """
+        Topun s1 oyuncusunun yanından ayrıldığı kareyi tahmin eder.
+
+        Döndürür: (topun hâlâ s1'in bıraktığı yerde görüldüğü son kare, ayrılış karesi).
+        Ayrılış karesi, top kontrol yarıçapından çıktıktan sonraki uçuş hızıyla geriye
+        gidilerek bulunur; s1'in son karesinden önceye düşmez.
+        Top yarıçaptan çıkarken hiç görülmediyse s1'in son karesi değişmeden döner.
+        """
+        last = int(s1["end_frame"])
+        lo = int(np.searchsorted(fids, last, side="left"))
+        hi = int(np.searchsorted(fids, int(s2["start_frame"]), side="right"))
+        radius = (
+            float(config.POSSESSION_MAX_PLAYER_BALL_DIST_M)
+            if self.is_calibrated
+            else float(config.POSSESSION_MAX_PLAYER_BALL_DIST_PX)
+        )
+        dist = np.hypot(xs[lo:hi] - s1["end_x"], ys[lo:hi] - s1["end_y"])
+        out = np.flatnonzero(dist > radius)
+        if len(out) == 0 or out[0] == 0:
+            return last, last
+        j = lo + int(out[0])
+        stay = int(fids[j - 1])
+        window = max(1, int(round(float(config.PASS_DIRECTION_BREAK_WINDOW_SEC) * self.fps)))
+        k = min(int(np.searchsorted(fids, fids[j] + window, side="left")), hi - 1)
+        flight = math.hypot(xs[k] - xs[j], ys[k] - ys[j])
+        if k == j or flight <= 0:
+            return stay, stay
+        back = float(dist[out[0]]) * float(fids[k] - fids[j]) / flight
+        return stay, max(last, int(round(fids[j] - back)))
+
+    # ----------------------------------------------------------------
     def detect_passes(
         self,
         timeline_df: pd.DataFrame,
@@ -936,6 +974,12 @@ class MatchAnalyzer:
         edge_counts: Dict[Tuple[str, str, str], int] = defaultdict(int)
         team_counts: Dict[str, Dict[str, int]] = defaultdict(lambda: {"completed": 0, "turnovers": 0})
 
+        use_departure = bool(getattr(config, "PASS_START_FROM_BALL_DEPARTURE", False))
+        if use_departure:
+            tl_f = timeline_df["frame_idx"].to_numpy(dtype=np.int64)
+            tl_x = timeline_df["ball_x"].to_numpy(dtype=np.float64)
+            tl_y = timeline_df["ball_y"].to_numpy(dtype=np.float64)
+
         for i in range(len(spells) - 1):
             s1 = spells[i]
             s2 = spells[i + 1]
@@ -944,6 +988,18 @@ class MatchAnalyzer:
 
             gap_sec = (s2["start_frame"] - s1["end_frame"]) / self.fps
             move_dist = math.hypot(s2["start_x"] - s1["end_x"], s2["start_y"] - s1["end_y"])
+            if use_departure:
+                stay, depart = self._ball_departure(s1, s2, tl_f, tl_x, tl_y)
+                new_gap = (s2["start_frame"] - depart) / self.fps
+                # Süre sınırı yalnız topun yerinde GÖRÜLDÜĞÜ kareye kadar uzar; top uzun süre yerde
+                # kaldıysa (ölü top) başka biri oynamış olabilir, eski davranış korunur.
+                if (
+                    (stay - s1["end_frame"]) / self.fps <= config.PASS_MAX_GAP_SEC
+                    and (s2["start_frame"] - stay) / self.fps <= config.PASS_MAX_GAP_SEC
+                    and new_gap >= max(min_pass_duration_sec, move_dist / max_pass_speed)
+                ):
+                    s1 = {**s1, "end_frame": depart}
+                    gap_sec = new_gap
 
             def _reject(reason: str) -> None:
                 if rejected is not None:
@@ -2006,6 +2062,7 @@ class MatchAnalyzer:
         output_dir: Optional[str] = None,
         generate_heatmaps: bool = True,
         suppress_calibration_notice: bool = False,
+        team_separation: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Tüm taktik analizleri çalıştırır ve JSON özeti, top kontrol zaman serisi CSV'si
@@ -2059,6 +2116,9 @@ class MatchAnalyzer:
                 "heatmaps": heatmaps,
             },
         })
+
+        if team_separation is not None:
+            summary["team_separation"] = team_separation
 
         summary_json_path = os.path.join(out_dir, config.EXPORT_ANALYTICS_SUMMARY_FILENAME)
         with open(summary_json_path, "w", encoding="utf-8") as f:
