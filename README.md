@@ -233,7 +233,16 @@ Roboflow API anahtarı yalnızca ortam değişkeniyle verilir, hiçbir dosyaya y
 
 ### RF-DETR (19 nokta, yarı saha) ile otomatik saha kalibrasyonu
 YOLO-Pose yerine RF-DETR Keypoint Preview (19 nokta, yarı saha şablonu) modeliyle otomatik saha
-kalibrasyonu iki adımda çalışır. RF-DETR ayrı `venv-tv` (`requirements-tv.txt`) ortamında çalıştığı
+kalibrasyonu tek komutla çalışır (ağırlık `models/football_pitch_rfdetr_v7.pth` olarak konur, RF-DETR
+ortamının Python'u `FOOTBALL_RFDETR_PYTHON` ile verilir):
+```powershell
+python main.py --input data\input_videos\mac.mp4 --pitch-keypoint-source rfdetr --export-dir data\exports\mac
+```
+Arayüzde: `python utils/start_ui.py --pitch-keypoint-source rfdetr` ya da
+`$env:FOOTBALL_PITCH_KEYPOINT_SOURCE = "rfdetr"`. RF-DETR çalışamazsa uyarı verilip eski modele geçilir;
+kullanılan model ve başarı oranı koşu sonunda ve `calibration_summary.json` içinde (`pitch_model`) yazar.
+
+Aynı iş elle iki adımda da yapılabilir. RF-DETR ayrı `venv-tv` (`requirements-tv.txt`) ortamında çalıştığı
 için ana ortamdaki `ultralytics` bağımlılıklarına dokunulmaz; `.pth` ağırlık dosyası repoya
 kopyalanmaz (`--weights` veya `FOOTBALL_RFDETR_PITCH_MODEL_PATH` ile verilir, isteğe bağlı olarak
 `--sha256` / `FOOTBALL_RFDETR_PITCH_MODEL_SHA256` ile SHA-256 bütünlüğü doğrulanır):
