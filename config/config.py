@@ -353,6 +353,8 @@ TEAM_CLASSIFIER_FINAL_MAX_SAMPLES = 32    # iz başına üst sınır; dolunca ö
 # True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
 # track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
 # o anda kutu başka bir kişiyle örtüşmüş ya da oyuncu kaybolmuşsa bölünür (güneş/gölge geçişi bölmesin).
+# Varsayılan KAPALI: 14 görülmüş maçta etiketli kırpıntı doğruluğu 580 -> 596 / 641 (10 maç arttı, 1 düştü);
+# ayar aynı maçlara bakılarak seçildi, yeni maçlarda sınanmadan açılmasın.
 TEAM_CLASSIFIER_SPLIT_TRACKS = False
 TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE = 5   # iz başına kaç gerçek kutuda bir renk örneği alınır
 TEAM_CLASSIFIER_SPLIT_PENALTY = 3.0       # renk değişimi en az bu kadar net örnekle kanıtlanmalı (aradaki parça: iki katı)
