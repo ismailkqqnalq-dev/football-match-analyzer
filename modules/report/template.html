@@ -463,6 +463,15 @@
   .plan-item p { margin: 6px 0 0; }
   .plan-seen { font-weight: 700; font-size: 0.98rem; }
   .plan-weak { color: #fbbf24; font-size: 0.8rem; font-weight: 700; }
+  /* OYUNCU KARTLARI */
+  .pc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 12px; margin-bottom: 14px; }
+  .pc-card { min-width: 0; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 0.84rem; break-inside: avoid; }
+  .pc-card .tac-pitch { margin: 6px 0; }
+  .pc-card .kv-row span:first-child { white-space: nowrap; }
+  .pc-card .kv-row span:last-child { text-align: right; }
+  #pc-body[data-team="Team A"] .pc-team[data-team="Team B"],
+  #pc-body[data-team="Team B"] .pc-team[data-team="Team A"] { display: none; }
+  #trust-box ul { margin: 4px 0 0; padding-left: 18px; }
   #print-tactics { display: none; }
   #print-tactics table { border-collapse: collapse; margin: 4px 0 10px; font-size: 0.85rem; }
   #print-tactics th, #print-tactics td { border: 1px solid #d1d5db; padding: 3px 8px; text-align: center; }
@@ -472,9 +481,20 @@
     #print-tactics.has-data { display: block !important; page-break-before: always; color: #111827; }
   }
   @media print {
-    body { background: #ffffff !important; color: #111827 !important; }
+    html, body { background: #ffffff !important; color: #111827 !important; }
     .tabs, .topbar-actions, #video-player-card, .tab-panel { display: none !important; }
     #tab-summary { display: block !important; }
+    #tab-players.has-data { display: block !important; page-break-before: always; }
+    #tab-players .toolbar { display: none !important; }
+    #pc-body .pc-team { display: block !important; }
+    .pc-team + .pc-team { break-before: page; }
+    .pc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .pc-card { background: #ffffff !important; border-color: #d1d5db !important; font-size: 0.72rem; line-height: 1.25; padding: 6px 8px; }
+    .pc-card .kv-row { border-color: #e5e7eb; padding: 1px 0; }
+    .pc-card .kv-row span:first-child, .tac-sub { color: #4b5563 !important; }
+    .tac-name.ta { color: #0369a1 !important; }
+    .tac-name.tb { color: #be123c !important; }
+    .warn-box { background: #fff7ed !important; color: #7c2d12 !important; border-color: #fdba74 !important; }
     .topbar, .card {
       background: #ffffff !important;
       color: #111827 !important;
@@ -507,10 +527,13 @@
     </div>
   </header>
 
+  <div id="trust-box" class="warn-box" style="display:none;"><strong>Sayılara güvenmeden önce</strong><ul id="trust-list"></ul></div>
+
   <nav class="tabs" role="tablist">
     <button class="tab-btn active" data-tab="passes">Pas Haritası</button>
     <button class="tab-btn" data-tab="pressing">Pres Haritası</button>
     <button class="tab-btn" data-tab="summary">Maç Özeti</button>
+    <button class="tab-btn" data-tab="players">Oyuncu Kartları</button>
     <button class="tab-btn" data-tab="formation">Diziliş</button>
     <button class="tab-btn" data-tab="zones">Bölgeler</button>
     <button class="tab-btn" data-tab="plan">Maç Planı</button>
@@ -850,6 +873,24 @@
     </div>
   </section>
 
+  <!-- TAB: OYUNCU KARTLARI -->
+  <section id="tab-players" class="tab-panel">
+    <div class="card">
+      <h3>Oyuncu Kartları</h3>
+      <div class="toolbar">
+        <div class="ctl-group" id="pc-team-btns">
+          <label class="grp-title">Takım:</label>
+          <button class="pill-btn active" type="button" data-val="Team A">Takım A</button>
+          <button class="pill-btn" type="button" data-val="Team B">Takım B</button>
+        </div>
+      </div>
+      <div id="pc-empty" class="tac-empty" style="display:none;"></div>
+      <p id="pc-intro" class="tac-sub" style="display:none;">Her kart, programın tek oyuncu olarak izlediği bir izdir; forma numarası okunmaz ve izin arada başka oyuncuya geçmediği kesin değildir. Kadrajdan çıkıp dönen oyuncu yeni numara alabilir, yani aynı futbolcunun birden çok kartı olabilir. Kim olduğunu videodan doğrulayın.</p>
+      <div id="pc-body" data-team="Team A"></div>
+      <div id="pc-notes" class="note-box" style="display:none;"></div>
+    </div>
+  </section>
+
   <!-- TAB 4: TOPLANTI KLİPLERİ (P5-3) -->
   <section id="tab-clips" class="tab-panel">
     <div class="card summary-card">
@@ -1028,9 +1069,9 @@
     { txt: TEAM_NAMES["Team A"], cls: "badge-a" },
     { txt: TEAM_NAMES["Team B"], cls: "badge-b" },
     { txt: "Süre: " + durMin },
-    { txt: meta.fps ? (meta.fps + " fps") : "FPS -" },
+    { txt: meta.fps ? (Math.round(meta.fps * 100) / 100 + " fps") : "FPS -" },
     { txt: (DATA.tv_passes && DATA.tv_passes.status === "ok") ? "Analiz: Görüntü Üzerinden"
-           : (meta.is_calibrated ? "Kalibrasyon: Metre" : "Kalibrasyon: Yok") },
+           : (meta.is_calibrated && !(DATA.trust && DATA.trust.pitch.status === "bad") ? "Saha ölçüsü: Var" : "Saha ölçüsü: Yok") },
   ];
   if (meta.profile) badges.push({ txt: "Profil: " + meta.profile });
   badges.forEach(function (b) {
@@ -1050,6 +1091,30 @@
       });
     });
   });
+
+  // Güven kontrolü: hangi veri bu görüntüde güvenilir değil?
+  const TRUST = DATA.trust || {};
+  const PITCH_BAD = !!(TRUST.pitch && TRUST.pitch.status === "bad");
+  const BALL_BAD = PITCH_BAD || !!(TRUST.ball && TRUST.ball.status === "bad");
+  if ((TRUST.warnings || []).length) {
+    TRUST.warnings.forEach(function (w) {
+      const li = document.createElement("li");
+      li.textContent = w.text;
+      document.getElementById("trust-list").appendChild(li);
+    });
+    document.getElementById("trust-box").style.display = "block";
+  }
+  // Güvenilmeyen ekranın içeriğini uyarıyla değiştirir
+  function hideTab(id) {
+    const p = document.getElementById("tab-" + id);
+    Array.prototype.forEach.call(p.children, function (c) { c.style.display = "none"; });
+    const w = document.createElement("div");
+    w.className = "warn-box";
+    w.textContent = "Bu ekran gösterilmiyor: " + (PITCH_BAD
+      ? "saha çizgileri görüntüye oturmadığı için oyuncuların yeri bilinmiyor."
+      : "topun kimde olduğu görüntünün çok azında anlaşıldı.");
+    p.appendChild(w);
+  }
 
   drawPitch(document.getElementById("pass-pitch-bg"));
   drawPitch(document.getElementById("press-pitch-bg"));
@@ -1493,11 +1558,14 @@
   const xtTeams = (DATA.xt_summary && DATA.xt_summary.status === "ok") ? (DATA.xt_summary.team_xt_summary || {}) : {};
   const xta = xtTeams["Team A"] || null, xtb = xtTeams["Team B"] || null;
 
+  // src: satırın dayandığı veri ("ball" = topun kimde olduğu, "pitch" = oyuncuların yeri)
+  // Takım alanı sahanın yarısını aşıyorsa ölçüm bozuktur (gerçek takım bunun çok altında yayılır)
+  function sanArea(v) { return isValidVal(v) && Number(v) < PITCH_L * PITCH_W / 2 ? v : null; }
   const metrics = [
     { label: "Topa Sahip Olma", a: poss.team_a_pct, b: poss.team_b_pct, suf: "%", dig: 1 },
-    { label: "Toplam Pas Girişimi", a: pa.attempted_passes, b: pb.attempted_passes, suf: "", dig: 0 },
-    { label: "İsabetli Pas", a: pa.completed_passes, b: pb.completed_passes, suf: "", dig: 0 },
-    { label: "Pas İsabeti", a: pa.pass_accuracy_pct, b: pb.pass_accuracy_pct, suf: "%", dig: 1 },
+    { label: "Toplam Pas Girişimi (yaklaşık)", a: pa.attempted_passes, b: pb.attempted_passes, suf: "", dig: 0 },
+    { label: "İsabetli Pas (yaklaşık)", a: pa.completed_passes, b: pb.completed_passes, suf: "", dig: 0 },
+    { label: "Pas İsabeti (yaklaşık)", a: pa.pass_accuracy_pct, b: pb.pass_accuracy_pct, suf: "%", dig: 1 },
     { label: "Top Kaybı", a: pa.turnovers, b: pb.turnovers, suf: "", dig: 0 },
     { label: "Pres Sayısı", a: pra ? pra.pressures : null, b: prb ? prb.pressures : null, suf: "", dig: 0 },
     { label: "Pres Başarısı", a: pra ? pra.press_success_pct : null, b: prb ? prb.press_success_pct : null, suf: "%", dig: 1 },
@@ -1505,12 +1573,14 @@
     { label: "Karşı Pres Başarısı", a: pra ? pra.counterpress_success_pct : null, b: prb ? prb.counterpress_success_pct : null, suf: "%", dig: 1 },
     { label: "PPDA (yaklaşık) (düşük = yoğun pres)", a: pra ? pra.ppda_proxy : null, b: prb ? prb.ppda_proxy : null, suf: "", dig: 2, lowerBetter: true },
     { label: "Savunma Hattı (Top Rakipteyken)", a: sha ? sha.out_of_possession_defensive_line_m : null, b: shb ? shb.out_of_possession_defensive_line_m : null, suf: " m", dig: 1 },
-    { label: "Takım Kompaktlığı", a: sha ? sha.compactness_area_m2 : null, b: shb ? shb.compactness_area_m2 : null, suf: " m²", dig: 0 },
+    { label: "Takım Kompaktlığı", a: sha ? sanArea(sha.compactness_area_m2) : null, b: shb ? sanArea(shb.compactness_area_m2) : null, suf: " m²", dig: 0, src: "pitch" },
     { label: "Beklenen Tehdit (ΔxT Toplam)", a: xta ? xta.total_delta_xT : null, b: xtb ? xtb.total_delta_xT : null, suf: "", dig: 3 },
   ];
 
+  const untrusted = [];
   const sumRowsEl = document.getElementById("summary-rows");
   metrics.forEach(function (m) {
+    if (m.src === "pitch" ? PITCH_BAD : BALL_BAD) { untrusted.push(m.label.replace(/ \(.*/, "")); return; }
     let va = isValidVal(m.a) ? Math.max(0, Number(m.a)) : 0;
     let vb = isValidVal(m.b) ? Math.max(0, Number(m.b)) : 0;
     // Düşük değerin iyi olduğu metriklerde (ör. PPDA) çubuk payı ters orantılı verilir; sıfır/geçersizde ham değere düşer.
@@ -1534,15 +1604,23 @@
     sumRowsEl.appendChild(row);
   });
 
-  if (pressingData.ppda_note) {
+  if (untrusted.length) {
+    const un = document.createElement("div");
+    un.className = "warn-box";
+    un.textContent = "Bu görüntüde güvenilir ölçülemediği için gösterilmeyenler: " + untrusted.join(", ") + ".";
+    sumRowsEl.appendChild(un);
+  }
+
+  if (pressingData.ppda_note && !BALL_BAD) {
     const noteEl = document.getElementById("summary-ppda-note");
     noteEl.style.display = "block";
-    noteEl.textContent = "PPDA (yaklaşık) notu: " + pressingData.ppda_note;
+    noteEl.textContent = "PPDA (yaklaşık): rakibin kendi sahasında, takım topa müdahale edene kadar yaptığı ortalama pas. " +
+      "Faul ve ayakla müdahaleler sayılamadığı için yayıncıların verdiği PPDA ile kıyaslamayın; yalnız iki takımı birbiriyle karşılaştırın.";
   }
 
   // Gelismis pas istatistikleri tablosu (takim bazinda)
   const advData = DATA.advanced_passing || null;
-  if (advData) {
+  if (advData && !BALL_BAD) {
     const advBlock = document.getElementById("advanced-passing-block");
     const advNote = document.getElementById("advanced-passing-note");
     const advTblWrap = document.getElementById("advanced-passing-tbl-wrap");
@@ -1591,7 +1669,7 @@
   }
 
   const duelsData = DATA.ground_duels || null;
-  if (duelsData && duelsData.status === "ok" && duelsData.team_stats) {
+  if (!BALL_BAD && duelsData && duelsData.status === "ok" && duelsData.team_stats) {
     const dBlock = document.getElementById("summary-duels-block");
     const dBody = document.getElementById("summary-duels-tbody");
     if (dBlock && dBody) {
@@ -1611,7 +1689,7 @@
         const dNote = document.getElementById("summary-duels-note");
         if (dNote) {
           dNote.style.display = "block";
-          dNote.textContent = duelsData.note;
+          dNote.textContent = "Yaklaşık sayımdır: rakibin top sahibine çok yaklaşıp üstüne gittiği anlar. Faul, kayarak müdahale ve hava topu ayrılmaz.";
         }
       }
     }
@@ -1619,7 +1697,7 @@
 
   // Top tasima (yaklasik): takim bazinda tablo
   const carryData = DATA.ball_carries || null;
-  if (carryData && carryData.status === "ok" && carryData.team_stats) {
+  if (!BALL_BAD && carryData && carryData.status === "ok" && carryData.team_stats) {
     const cBlock = document.getElementById("summary-carries-block");
     const cBody = document.getElementById("summary-carries-tbody");
     if (cBlock && cBody) {
@@ -2415,8 +2493,102 @@
     planRender();
   }
 
+  // ---------------- Oyuncu kartları ----------------
+  const PC = DATA.player_cards || {};
+
+  function pcDur(sec) {
+    const s = Math.round(sec), m = Math.floor(s / 60);
+    return (m ? m + " dk " : "") + (s % 60 || !m ? (s % 60) + " sn" : "");
+  }
+  function pcNum(v, digits) { return Number(v).toFixed(digits).replace(".", ","); }
+  function pcHeat(c, clipId) {
+    const svg = svgEl("svg", { "class": "tac-pitch", viewBox: "-2 -2 109 72", role: "img", "aria-label": playerLabel(c.track_id) + " ısı haritası" });
+    const defs = svgEl("defs");
+    const clip = svgEl("clipPath", { id: clipId });
+    clip.appendChild(svgEl("rect", { x: 0, y: 0, width: PITCH_L, height: PITCH_W }));
+    const blur = svgEl("filter", { id: clipId + "b", x: "-10%", y: "-10%", width: "120%", height: "120%" });
+    blur.appendChild(svgEl("feGaussianBlur", { stdDeviation: 1.8 }));
+    defs.appendChild(clip); defs.appendChild(blur); svg.appendChild(defs);
+    const bg = svgEl("g"); drawPitch(bg); svg.appendChild(bg);
+    const outer = svgEl("g", { "clip-path": "url(#" + clipId + ")" });
+    const g = svgEl("g", { filter: "url(#" + clipId + "b)" });
+    const nx = PC.grid[0], ny = PC.grid[1], w = PITCH_L / nx, h = PITCH_W / ny;
+    c.heat.forEach(function (v, i) {
+      if (v < 3) return;
+      const t = Math.sqrt(v / 100);
+      g.appendChild(svgEl("rect", { x: ((i % nx) * w).toFixed(2), y: (Math.floor(i / nx) * h).toFixed(2), width: w.toFixed(2), height: h.toFixed(2),
+        fill: "hsl(" + Math.round(55 - 50 * t) + ",95%,55%)", "fill-opacity": (0.95 * t).toFixed(2) }));
+    });
+    outer.appendChild(g); svg.appendChild(outer);
+    return svg;
+  }
+  function pcCard(c, team, id) {
+    const card = tEl("div", "pc-card");
+    const head = tEl("div", "tac-head");
+    head.appendChild(tEl("span", "tac-name " + tTeamCls(team), playerLabel(c.track_id)));
+    head.appendChild(tEl("span", "tac-sub", fmtTime(c.first_sec) + " – " + fmtTime(c.last_sec) + " arası"));
+    card.appendChild(head);
+    card.appendChild(pcHeat(c, id));
+    const ph = c.physical, ps = c.passes;
+    const rows = [["Göründüğü süre", pcDur(c.seen_sec)]];
+    rows.push(["En çok", c.main_area ? c.main_area.replace(" bölümü", "") : "hücum yönü bilinmiyor"]);
+    rows.push(["Koşu (yaklaşık)", ph ? Math.round(ph.distance_m) + " m / " + pcDur(ph.measured_sec) : "ölçülemedi"]);
+    if (ph) {
+      rows.push(["Ortalama hız", tNum(ph.avg_speed_kmh) === null ? "ölçülemedi" : pcNum(ph.avg_speed_kmh, 1) + " km/sa"]);
+      rows.push(["En yüksek hız (yaklaşık)", tNum(ph.max_speed_kmh) === null ? "güvenilir değil" : pcNum(ph.max_speed_kmh, 0) + " km/sa"]);
+    }
+    rows.push(["Yakalanan pas", ps ? ps.given + " attı, " + ps.received + " aldı" : "güvenilir değil"]);
+    if (ps) rows.push(["Yakalanan top kaybı", String(ps.lost)]);
+    rows.forEach(function (r) {
+      const kv = tEl("div", "kv-row");
+      kv.appendChild(tEl("span", "", r[0]));
+      kv.appendChild(tEl("span", "", r[1]));
+      card.appendChild(kv);
+    });
+    return card;
+  }
+  function pcInit() {
+    if (PC.status !== "ok") {
+      tShowEmpty("pc-empty", "pc-body", "Oyuncu kartı çıkarılamadı. " + (PC.reason || "Bu koşu için oyuncu verisi yok (eski bir koşu olabilir)."));
+      document.getElementById("pc-team-btns").style.display = "none";
+      return;
+    }
+    const body = document.getElementById("pc-body");
+    TEAM_KEYS.forEach(function (team, ti) {
+      const box = tEl("div", "pc-team");
+      box.setAttribute("data-team", team);
+      const list = PC.teams[team] || [];
+      box.appendChild(tEl("div", "tac-head")).appendChild(tEl("span", "tac-name " + tTeamCls(team), tTeamName(team) + " — " + list.length + " kart"));
+      if (!list.length) box.appendChild(tEl("p", "tac-sub", "Bu takımda kart açacak kadar uzun izlenen oyuncu yok."));
+      const grid = tEl("div", "pc-grid");
+      list.forEach(function (c, i) { grid.appendChild(pcCard(c, team, "pc" + ti + "-" + i)); });
+      box.appendChild(grid);
+      body.appendChild(box);
+    });
+    document.querySelectorAll("#pc-team-btns .pill-btn").forEach(function (b) {
+      b.textContent = tTeamName(b.getAttribute("data-val"));
+      b.addEventListener("click", function () {
+        body.setAttribute("data-team", b.getAttribute("data-val"));
+        document.querySelectorAll("#pc-team-btns .pill-btn").forEach(function (o) { o.classList.toggle("active", o === b); });
+      });
+    });
+    const h = PC.hidden || {};
+    const left = [];
+    if (h.short) left.push(h.short + " kısa iz (" + PC.min_seconds + " saniyeden az)");
+    if (h.mixed_team) left.push(h.mixed_team + " iz takımı değiştiği için (büyük olasılıkla iki oyuncu birbirine karışmış)");
+    if (h.over_limit) left.push(h.over_limit + " iz de yer kalmadığı için");
+    tNotes("pc-notes", [
+      "Haritada kırmızıya yaklaşan yer, oyuncunun daha çok durduğu yerdir; yönü bilinen takım hep sağa hücum eder, üst kenar sol kanattır.",
+      "Pasların bir kısmı kaçar ya da yanlış oyuncuya yazılır; oyuncuları pas sayısına göre kıyaslamayın.",
+      left.length ? "Kart açılmayanlar: " + left.join(", ") + "." : "",
+    ]);
+    document.getElementById("pc-intro").style.display = "block";
+    document.getElementById("tab-players").classList.add("has-data");
+  }
+
   // ---------------- Yazdırma: taktik ekranlarının sade hâli ----------------
   function tacPrint() {
+    if (PITCH_BAD) return;
     const host = document.getElementById("print-tactics");
     let any = false;
     if (FORM && FORM.status === "ok" && FORM.teams) {
@@ -2441,7 +2613,7 @@
       });
       host.appendChild(tb);
     }
-    if (ZONE && ZONE.status === "ok" && ZONE.teams) {
+    if (!BALL_BAD && ZONE && ZONE.status === "ok" && ZONE.teams) {
       const geo = zoneGeom();
       TEAM_KEYS.forEach(function (team) {
         const t = zoneTeamData(team);
@@ -2467,7 +2639,7 @@
     }
     TEAM_KEYS.forEach(function (team) {
       const t = PLAN_TEAMS[team];
-      if (!t || !t.items.length) return;
+      if (BALL_BAD || !t || !t.items.length) return;
       any = true;
       host.appendChild(tEl("h3", "", "Maç planı — " + tTeamName(team)));
       t.items.forEach(function (i) {
@@ -2483,7 +2655,13 @@
   formInit();
   zoneInit();
   planInit();
+  pcInit();
   tacPrint();
+  if (PITCH_BAD) hideTab("formation");
+  if (BALL_BAD) {
+    ["passes", "pressing", "zones", "plan"].forEach(hideTab);
+    document.querySelector('.tab-btn[data-tab="summary"]').click();
+  }
 
 })();
 </script>
