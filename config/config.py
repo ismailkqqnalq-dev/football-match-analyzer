@@ -252,6 +252,14 @@ BALL_PATH_CONF = 0.02          # aday güven eşiği (oyuncu eşiği 0.3'te kal�
 BALL_PATH_MAX_CANDS = 8        # kare başına tutulan en çok aday
 BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) geçiş; 0 = kapalı
 BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
+# Ek aday kaynağı: karolu RF-DETR Small top modeli (v4b). YOLO adaylarına eklenir, yerlerine geçmez; ikinci geçişle
+# aynı karelerde (HI_STRIDE) koşar. Kurulum oyuncu RF-DETR'siyle aynı: pip install rfdetr==1.13.2 (yalnız açıkken içe aktarılır).
+BALL_PATH_RFDETR_ENABLED = False
+RFDETR_BALL_MODEL_PATH = (
+    os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_PATH") or os.path.join(MODELS_DIR, "football_ball_rfdetr_small.pth")
+)
+BALL_PATH_RFDETR_CONF = 0.03   # aday eşiği (ham güven)
+BALL_PATH_RFDETR_GAMMA = 2.0   # güven üssü: RF-DETR güvenini YOLO ölçeğine yaklaştırır (conf ** üs)
 # Yol ağırlıkları (BallPathParams alanlarının BALL_PATH_<AD> karşılıkları; yoksa dataclass varsayılanı geçerli)
 
 # ------------------------------------------------------------------
@@ -828,6 +836,7 @@ SECURITY_MODEL_SHA256 = os.environ.get("FOOTBALL_MODEL_SHA256") or None
 SECURITY_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_PITCH_MODEL_SHA256") or None
 SECURITY_RFDETR_PITCH_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_SHA256") or None
 SECURITY_RFDETR_PLAYER_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_PLAYER_MODEL_SHA256") or None
+SECURITY_RFDETR_BALL_MODEL_SHA256 = os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_SHA256") or None
 SECURITY_ALLOWED_OFFICIAL_YOLO_BASENAMES = {
     "yolov8n.pt", "yolov8s.pt", "yolov8m.pt", "yolov8l.pt", "yolov8x.pt",
     "yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt",

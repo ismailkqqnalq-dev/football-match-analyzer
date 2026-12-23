@@ -315,6 +315,12 @@ def main():
                 config.BALL_PATH_CONF, config.BALL_PATH_MAX_CANDS,
                 config.BALL_PATH_HI_IMGSZ, config.BALL_PATH_HI_STRIDE,
             )
+            if config.BALL_PATH_RFDETR_ENABLED:
+                try:
+                    detector.enable_rfdetr_ball()
+                except (ImportError, FileNotFoundError, SecurityViolationError) as exc:
+                    print(f"[HATA] {exc}", file=sys.stderr)
+                    sys.exit(1)
             ball_collector = BallCandidateCollector(effective_fps)
             if defer_video:
                 from modules.deferred_video import AnnotationSpool
@@ -524,6 +530,11 @@ def main():
                                 }
                             }
                             if use_rfdetr_players
+                            else {}
+                        ),
+                        **(
+                            {"ball_detector": inspect_model_file(config.RFDETR_BALL_MODEL_PATH)}
+                            if ball_path_on and config.BALL_PATH_RFDETR_ENABLED
                             else {}
                         ),
                         **(
