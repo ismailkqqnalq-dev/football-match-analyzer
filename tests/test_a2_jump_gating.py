@@ -520,3 +520,44 @@ def test_soft_blend_keeps_visible_side_positive_when_horizon_is_in_frame():
     got = pt.transform_point(640.0, 520.0, homography_matrix=h)
     assert got is not None
     assert got == pytest.approx(tuple(hybrid._project(h_true, PLAYER_PX)[0]), abs=1e-3)
+
+
+def _stuck_flow_run(monkeypatch, trust, keep, fail_fn=None, noisy=False):
+    """Flow 100. kareden sonra 80 piksel yanlış; model isteğe bağlı olarak ölçümden ölçüme oynar."""
+    monkeypatch.setattr(config, "PITCH_CAL_TRUST_MIN_INLIERS", trust)
+    monkeypatch.setattr(config, "PITCH_CAL_KEEP_MAX_PX", keep)
+    # Ardışık ölçümler birbirinden 1,5 m oynar: eski kural (1 m tutarlılık) hiç doğrulayamaz
+    cal = NoisyKeypointCalibrator(
+        sigma_px=0.0, meter_offset_fn=lambda c: (0.75 if c % 2 else -0.75, 0.0) if noisy else (0.0, 0.0)
+    )
+    flow = FakeFlow(lambda t: np.array([80.0, 0.0]) if t > 100 else np.zeros(2))
+    hybrid, pt = _make_hybrid(cal, flow)
+    positions, infos = _run(hybrid, pt, 300)
+    return hybrid, positions, infos
+
+
+def test_trusted_measurement_frees_stuck_calibration(monkeypatch):
+    err = {}
+    for trust in (0, 7):
+        _, positions, _ = _stuck_flow_run(monkeypatch, trust, 0.0, noisy=True)
+        err[trust] = float(np.linalg.norm(positions[-1] - _true_player_pitch()))
+    assert err[0] > config.PITCH_CAL_HARD_M, err
+    assert err[7] < 1.5, err
+
+
+def test_trust_needs_enough_inliers(monkeypatch):
+    hybrid, positions, _ = _stuck_flow_run(monkeypatch, 99, 0.0, noisy=True)
+    assert hybrid.stats["confirmed_hard_reset"] == 0
+    assert float(np.linalg.norm(positions[-1] - _true_player_pitch())) > config.PITCH_CAL_HARD_M
+
+
+def test_keep_px_leaves_table_when_it_already_fits_points(monkeypatch):
+    hybrid, positions, _ = _stuck_flow_run(monkeypatch, 7, 200.0)
+    assert hybrid.calibration_count == 1  # yalnız ilk kilit; 80 px'lik kayma 200 px eşiğinin altında
+    hybrid, positions, _ = _stuck_flow_run(monkeypatch, 7, 15.0)
+    assert float(np.linalg.norm(positions[-1] - _true_player_pitch())) < 0.5
+
+
+def test_trust_and_keep_are_off_by_default():
+    assert config.PITCH_CAL_TRUST_MIN_INLIERS == 0
+    assert config.PITCH_CAL_KEEP_MAX_PX == 0.0

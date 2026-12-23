@@ -574,6 +574,10 @@ PITCH_CAL_DEADBAND_M = 0.5          # bu farkın altında tablo değiştirilmez 
 PITCH_CAL_SOFT_M = 1.0              # bu farka kadar yumuşak geçişle hemen kabul
 PITCH_CAL_HARD_M = 3.0              # bunun üstü doğrulandıktan sonra sert geçiş + calib_reset
 PITCH_CAL_CONFIRM_REFRESHES = 2     # SOFT üstü farkta kabul için gereken ek tutarlı yenileme sayısı
+# Yayın kamerasında tablonun uzun süre yanlışta takılı kalmasını önleyen iki ayar (varsayılan kapalı).
+# Ölçülen birlikte kullanım: TRUST=7, KEEP=15, PITCH_CALIBRATION_REFRESH_INTERVAL=20.
+PITCH_CAL_TRUST_MIN_INLIERS = 0     # >0: en az bu kadar uyumlu noktalı ölçüm, SOFT üstü farkta doğrulama beklemez
+PITCH_CAL_KEEP_MAX_PX = 0.0         # >0: mevcut tablo ölçülen noktaları ortanca bu kadar piksele oturtuyorsa değiştirilmez
 PITCH_CAL_BLEND_MAX_STEP_M = 0.05   # yumuşak geçişte referans noktaların kare başına en fazla kayması
 # Yumuşak geçişin saniyedeki en fazla kayması (video hızından bağımsız). Küçük düzeltmelerde
 # sahanın bir anda sıçramasını önler; büyük düzeltmeler ise PITCH_CAL_BLEND_MAX_SEC içinde biter

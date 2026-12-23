@@ -71,6 +71,9 @@ class CalibrationResult:
     reason: str = ""
     line_inlier_ratio: Optional[float] = None  # çizgiye oturtma uygulandıysa: çizgiye oturan örnek oranı
     side: Optional[str] = None  # yarı saha şablonunda seçilen taraf ("L" | "R" | None)
+    # Tablonun dayandığı (RANSAC'tan geçen) noktalar: mevcut tablonun aynı noktaları açıklayıp açıklamadığına bakılır
+    inlier_pixel_pts: Optional[np.ndarray] = None
+    inlier_meter_pts: Optional[np.ndarray] = None
 
 
 # Nokta kümesinin kendisinin tablo kurmaya elverişsiz olduğu başarısızlıklar (çizgiye oturtma denenmez)
@@ -830,6 +833,8 @@ class AutoPitchCalibrator:
             reproj_error_px=round(mean_err_px, 4),
             reproj_error_m=round(mean_err_m, 4),
             reason="ok",
+            inlier_pixel_pts=px_in,
+            inlier_meter_pts=m_in,
         )
 
     # ----------------------------------------------------------------
@@ -949,6 +954,9 @@ class HybridPitchCalibrator:
       - fark >  PITCH_CAL_SOFT_M      -> model sonraki PITCH_CAL_CONFIRM_REFRESHES yenilemede
                                          aynı yeri tutarlı gösterirse kabul; göstermezse aykırı
       - doğrulanan fark > PITCH_CAL_HARD_M -> sert geçiş, kare `calib_reset` olarak işaretlenir
+    İsteğe bağlı (varsayılan kapalı, yalnız "broadcast"):
+      - PITCH_CAL_KEEP_MAX_PX: mevcut tablo ölçülen noktaları bu kadar piksele oturtuyorsa dokunulmaz
+      - PITCH_CAL_TRUST_MIN_INLIERS: en az bu kadar uyumlu noktalı ölçüm doğrulama beklemeden kabul
 
     A2-5 görüntü profili: "fixed" (sabit/geniş kamera) ya da "broadcast" (TV yayını).
     """
@@ -988,6 +996,8 @@ class HybridPitchCalibrator:
         self.soft_m = float(getattr(config, "PITCH_CAL_SOFT_M", 1.0))
         self.hard_m = float(getattr(config, "PITCH_CAL_HARD_M", 3.0))
         self.confirm_refreshes = max(0, int(getattr(config, "PITCH_CAL_CONFIRM_REFRESHES", 2)))
+        self.trust_min_inliers = max(0, int(getattr(config, "PITCH_CAL_TRUST_MIN_INLIERS", 0)))
+        self.keep_max_px = max(0.0, float(getattr(config, "PITCH_CAL_KEEP_MAX_PX", 0.0)))
         self.blend_max_step_m = max(1e-3, float(getattr(config, "PITCH_CAL_BLEND_MAX_STEP_M", 0.05)))
         self.blend_max_speed_mps = float(getattr(config, "PITCH_CAL_BLEND_MAX_SPEED_MPS", 0.25))
         self.blend_max_sec = max(0.0, float(getattr(config, "PITCH_CAL_BLEND_MAX_SEC", 1.0)))
@@ -1149,6 +1159,18 @@ class HybridPitchCalibrator:
         dist = np.linalg.norm(pa[use] - pb[use], axis=1)
         val = float(np.median(dist))
         return val if math.isfinite(val) else None
+
+    @classmethod
+    def _median_reproj_px(cls, h_px_to_m: np.ndarray, res: Any) -> Optional[float]:
+        """Ölçümün saha noktaları bu tabloyla görüntüye izdüşürülünce ölçülen piksellerden ortanca sapma."""
+        pixel_pts = getattr(res, "inlier_pixel_pts", None)
+        meter_pts = getattr(res, "inlier_meter_pts", None)
+        inv_h = cls._safe_inv(h_px_to_m)
+        if pixel_pts is None or meter_pts is None or inv_h is None:
+            return None
+        # Kameranın arkasında kalan nokta sonsuz sapma sayılır
+        err = np.linalg.norm(cls._project(inv_h, meter_pts) - pixel_pts, axis=1)
+        return float(np.median(np.where(np.isfinite(err), err, np.inf)))
 
     def _effective_flow(self, motion: np.ndarray) -> Optional[np.ndarray]:
         if self.transformer.homography_matrix is None:
@@ -1374,8 +1396,9 @@ class HybridPitchCalibrator:
         raw_detections: Optional[List[Dict]],
         motion: np.ndarray,
         h_kp_raw: np.ndarray,
+        cal_res: Optional[Any] = None,
     ) -> np.ndarray:
-        """A2-3 kademeli karar kuralı."""
+        """A2-3 kademeli karar kuralı. `cal_res` verilirse nokta sayısı/uyumu da karara katılır."""
         self.last_calibration_frame = frame_idx
         self.frame_info["source"] = "flow"
         h_kp = self._normalize_matrix(h_kp_raw)
@@ -1390,7 +1413,10 @@ class HybridPitchCalibrator:
         d = self.disagreement_m(e_flow, h_kp, frame.shape)
         self.frame_info["disagreement_m"] = None if d is None else round(d, 4)
 
-        if d is not None and d <= self.deadband_m:
+        flow_px = self._median_reproj_px(e_flow, cal_res) if self.keep_max_px > 0.0 else None
+        if (d is not None and d <= self.deadband_m) or (
+            flow_px is not None and flow_px <= self.keep_max_px
+        ):
             self._clear_pending(rejected=True)
             self.stats["agree_no_change"] += 1
             self.frame_info["source"] = "keypoint_refresh"
@@ -1424,7 +1450,11 @@ class HybridPitchCalibrator:
             self._pending_count = 1
         self._pending_anchor_h = h_kp @ inv_m
 
-        if self._pending_count >= 1 + self.confirm_refreshes:
+        trusted = (
+            self.trust_min_inliers > 0
+            and (getattr(cal_res, "num_inliers", None) or 0) >= self.trust_min_inliers
+        )
+        if trusted or self._pending_count >= 1 + self.confirm_refreshes:
             self._clear_pending()
             if d is not None and d <= self.hard_m:
                 self.stats["confirmed_blend"] += 1
@@ -1697,7 +1727,7 @@ class HybridPitchCalibrator:
                         self._fixed_candidates.append(h @ inv_m)
                         self._fixed_candidates = self._fixed_candidates[-self.fixed_candidates_target:]
                 return self._gated_refresh(
-                    frame_idx, frame, raw_detections, motion_matrix, cal_res.homography_matrix
+                    frame_idx, frame, raw_detections, motion_matrix, cal_res.homography_matrix, cal_res
                 )
             # Başarısız olursa last_calibration_frame güncellenmez -> sonraki karede yeniden dener.
 
