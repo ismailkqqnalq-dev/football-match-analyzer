@@ -454,6 +454,7 @@ PITCH_CALIBRATION_MAX_REPROJ_ERR_M = 2.0
 
 # A2: Saha çizgisine oturtma — model tablosunu beyaz çizgilere hizalayan ince ayar (modules/pitch_line_refiner.py)
 PITCH_LINE_REFINE_ENABLED = True
+PITCH_LINE_REFINE_EVERY_N = 1              # oturtma her N. pose yenilemesinde çalışır (1 = her seferinde)
 PITCH_LINE_REFINE_LOOSE_RANSAC_PX = 25.0     # ek başlangıç adayı: gevşek RANSAC (model noktaları 20-50 px sapabiliyor)
 PITCH_LINE_REFINE_WORK_HEIGHT = 540          # oturtma bu yükseklikteki küçültülmüş karede yapılır (hız)
 PITCH_LINE_REFINE_SAMPLE_STEP_M = 1.0        # saha çiziminden örnek aralığı (metre)

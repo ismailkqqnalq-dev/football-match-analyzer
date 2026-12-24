@@ -274,3 +274,30 @@ def test_prepare_blurs_each_orientation_bin_independently(pitch_img):
     )
     assert prep.blurred[1].shape == (_N_BINS * hh, prep.w)
     np.testing.assert_allclose(prep.blurred[1][hh:2 * hh], expected_bin1, atol=1e-5)
+
+
+def test_line_refine_every_n_defaults_to_every_call(pitch_img, monkeypatch):
+    """Varsayılan (N=1): oturtma her kalibrasyon çağrısında çalışır."""
+    assert getattr(config, "PITCH_LINE_REFINE_EVERY_N", None) == 1
+    cal = AutoPitchCalibrator(model=object(), line_refine=True)
+    cal.detect_keypoints = lambda frame: _noisy_keypoints()
+    for _ in range(3):
+        assert cal.calibrate_frame(pitch_img).reason == "ok_line_refined"
+
+
+def test_line_refine_every_n_skips_between_runs(pitch_img, monkeypatch):
+    """N=3: oturtma 1., 4., ... çağrıda çalışır; aradakiler model (RANSAC) tablosuyla döner."""
+    monkeypatch.setattr(config, "PITCH_LINE_REFINE_EVERY_N", 3, raising=False)
+    cal = AutoPitchCalibrator(model=object(), line_refine=True)
+    cal.detect_keypoints = lambda frame: _noisy_keypoints()
+    calls = []
+    real_refine = cal.line_refiner.refine
+
+    def counting_refine(frame, cands, prep=None):
+        calls.append(1)
+        return real_refine(frame, cands, prep)
+
+    cal.line_refiner.refine = counting_refine
+    reasons = [cal.calibrate_frame(pitch_img).reason for _ in range(7)]
+    assert len(calls) == 3  # çağrı 0, 3, 6
+    assert [r == "ok_line_refined" for r in reasons] == [True, False, False, True, False, False, True]

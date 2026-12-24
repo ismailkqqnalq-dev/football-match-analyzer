@@ -147,6 +147,7 @@ class AutoPitchCalibrator:
 
         use_refine = bool(line_refine if line_refine is not None else getattr(config, "PITCH_LINE_REFINE_ENABLED", True))
         self.line_refiner: Optional[PitchLineRefiner] = PitchLineRefiner() if use_refine else None
+        self._refine_call_count = 0
 
         self.model: Optional[Any] = None
         self.is_available: bool = False
@@ -826,6 +827,12 @@ class AutoPitchCalibrator:
         pixel_pts, meter_pts, _indices = detected
         res = self.estimate_homography_from_keypoints(pixel_pts, meter_pts, frame.shape)
         if self.line_refiner is None:
+            return res
+        # Çizgiye oturtma her N. kalibrasyon çağrısında çalışır (N=1: her seferinde, eski davranış).
+        every_n = max(1, int(getattr(config, "PITCH_LINE_REFINE_EVERY_N", 1)))
+        call_idx = self._refine_call_count
+        self._refine_call_count += 1
+        if call_idx % every_n != 0:
             return res
         return self._refine_with_lines(frame, res, pixel_pts, meter_pts)
 
