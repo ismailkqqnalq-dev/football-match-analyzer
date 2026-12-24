@@ -980,6 +980,19 @@ class MatchAnalyzer:
             tl_x = timeline_df["ball_x"].to_numpy(dtype=np.float64)
             tl_y = timeline_df["ball_y"].to_numpy(dtype=np.float64)
 
+        steal_hold = float(getattr(config, "TURNOVER_STEAL_MIN_HOLD_SEC", 0.0))
+
+        def _held_sec(k: int, step: int) -> float:
+            """k. periyottan step yönünde (-1 geri, +1 ileri) aynı takımın topu kesintisiz tuttuğu süre."""
+            j = k
+            while 0 <= j + step < len(spells) and spells[j + step]["team"] == spells[k]["team"]:
+                a, b = sorted((j, j + step))
+                if (spells[b]["start_frame"] - spells[a]["end_frame"]) / self.fps > config.PASS_MAX_GAP_SEC:
+                    break
+                j += step
+            a, b = sorted((j, k))
+            return (spells[b]["end_frame"] - spells[a]["start_frame"]) / self.fps
+
         for i in range(len(spells) - 1):
             s1 = spells[i]
             s2 = spells[i + 1]
@@ -1018,14 +1031,20 @@ class MatchAnalyzer:
             if gap_sec > config.PASS_MAX_GAP_SEC:
                 _reject("max_gap")
                 continue
-            if move_dist < min_move:
+            is_steal = (
+                steal_hold > 0
+                and move_dist < min_move
+                and s1["team"] != s2["team"]
+                and min(_held_sec(i, -1), _held_sec(i + 1, 1)) >= steal_hold
+            )
+            if move_dist < min_move and not is_steal:
                 _reject("min_move")
                 continue
-            if gap_sec + 1e-6 < min_pass_duration_sec:
+            if gap_sec + 1e-6 < min_pass_duration_sec and not is_steal:
                 _reject("min_duration")
                 continue
             pass_speed = move_dist / max(gap_sec, 1.0 / self.fps)
-            if pass_speed > max_pass_speed:
+            if pass_speed > max_pass_speed and not is_steal:
                 _reject("max_speed")
                 continue
             if has_discontinuity_between(s1["end_frame"], s2["start_frame"], disc_starts, disc_ends):

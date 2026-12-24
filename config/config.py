@@ -852,6 +852,11 @@ PASS_MIN_BALL_MOVE_PX = 35.0
 # gerçekten ayrıldığı an (uçuş hızından geriye hesap). Duran top pas değildir: pasörün kutusu
 # kaybolsa da top yerinde duruyorsa pas henüz başlamamıştır. VARSAYILAN AÇIK (pas sınavı: BALL_PATH_RFDETR_ENABLED yanında).
 PASS_START_FROM_BALL_DEPARTURE = True
+# Ayaktan kapma (sn; 0 = kapalı): PASS_MIN_BALL_MOVE_M top 2 m gitmediyse el değiştirmeyi eler, müdahaleyle kapılan top da
+# böyle kaybolur. Açıkken eski takım bundan önce, yeni takım bundan sonra topu kesintisiz en az bu kadar süre tuttuysa
+# top kaybı yazılır (ikili mücadeledeki anlık gidip gelmeler sayılmaz). Pasları değiştirmez.
+# VARSAYILAN KAPALI, AÇMA: denenen 0.5 sn, görülmüş 5 maçta (2026-12-24) doğru kaybı 1 -> 2, yanlışı 15 -> 18 yaptı; kabulden kaldı.
+TURNOVER_STEAL_MIN_HOLD_SEC = 0.0
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
 # VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas
