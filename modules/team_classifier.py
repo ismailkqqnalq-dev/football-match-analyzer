@@ -172,6 +172,9 @@ class TeamClassifier:
         self._last_unsure: Dict[int, int] = {}     # iz -> kutunun son örtüştüğü ya da izin son kaybolduğu kare
         self._max_track_id: int = 0
 
+        # Konumdan kaleci (TEAM_CLASSIFIER_GK_BY_POSITION): [(kare, [[iz, x, y], ...]), ...]
+        self._positions: List[Tuple[int, np.ndarray]] = []
+
         # K-Means modeli ve küme->rol haritası
         self.kmeans: Optional[KMeans] = None
         self.is_fitted: bool = False
@@ -711,6 +714,8 @@ class TeamClassifier:
         outfield_dets: List[Dict] = []
         split_on = config.TEAM_CLASSIFIER_FINAL_RECLUSTER and config.TEAM_CLASSIFIER_SPLIT_TRACKS
         if config.TEAM_CLASSIFIER_FINAL_RECLUSTER:
+            if config.TEAM_CLASSIFIER_GK_BY_POSITION and self._n_frames % config.TEAM_CLASSIFIER_GK_POS_STRIDE == 0:
+                self._note_positions(tracked_players)
             self._note_light_and_classes(tracked_players, frame)
         if split_on:
             self._note_unsure_tracks(tracked_players)
@@ -893,6 +898,59 @@ class TeamClassifier:
         return labels[np.arange(len(log)) // step]
 
     # ----------------------------------------------------------------
+    def _note_positions(self, dets: List[Dict]):
+        """Oyuncuların saha konumunu not eder; çoğu saha dışına düşüyorsa kalibrasyona güvenilmez, kare atlanır."""
+        seen = [d for d in dets if d.get("track_id") is not None and not d.get("is_predicted")
+                and d.get("class_name") != "referee"]
+        rows = [(d["track_id"], d["pitch_x"], d["pitch_y"]) for d in seen
+                if d.get("on_pitch") and d.get("pitch_x") is not None]
+        if len(rows) >= max(config.TEAM_CLASSIFIER_GK_MIN_PLAYERS, 0.7 * len(seen)):
+            self._positions.append((self.frame_idx, np.array(rows, dtype=np.float64)))
+
+    def _keepers_by_position(self, team_map: Dict[str, str], odd_kit: set) -> Dict[str, str]:
+        """
+        Forması iki takıma da uymayan (`odd_kit`) ve göründüğü karelerin çoğunda bir kalenin önündeki en geri kişi
+        olan izi, o kaleyi savunan takıma yazar. Savunan takım: çevredeki karelerde ortalaması o kaleye yakın olan.
+        """
+        n_seen: Counter = Counter()
+        hits: Dict[Tuple[str, int], List[int]] = defaultdict(list)  # (iz, kale: 0 sol / 1 sağ) -> kareler
+        votes = []  # (kare, Team A solda mı)
+        for frame_idx, rows in self._positions:
+            ids = []
+            for tid in rows[:, 0]:
+                part = str(int(tid))
+                for start, new_id in self.track_splits.get(part, ()):
+                    if frame_idx >= start:
+                        part = str(new_id)
+                ids.append(part)
+            n_seen.update(ids)
+            x, y = rows[:, 1], rows[:, 2]
+            field = np.ones(len(ids), dtype=bool)
+            for end, depth in enumerate((x, config.PITCH_LENGTH_M - x)):
+                i = int(depth.argmin())
+                if (depth[i] <= config.TEAM_CLASSIFIER_GK_MAX_DEPTH_M
+                        and abs(y[i] - config.PITCH_WIDTH_M / 2) <= config.TEAM_CLASSIFIER_GK_MAX_DEPTH_M):
+                    hits[ids[i], end].append(frame_idx)
+                    field[i] = False
+            teams = np.array([team_map.get(i) for i in ids], dtype=object)
+            xs_a, xs_b = x[field & (teams == "Team A")], x[field & (teams == "Team B")]
+            if len(xs_a) and len(xs_b):
+                votes.append((frame_idx, xs_a.mean() < xs_b.mean()))
+
+        keepers: Dict[str, str] = {}
+        vote_frames, a_left = np.array([v[0] for v in votes]), np.array([v[1] for v in votes])
+        for (tid, end), frames in hits.items():
+            if (tid not in odd_kit or n_seen[tid] < config.TEAM_CLASSIFIER_GK_MIN_SAMPLES
+                    or len(frames) < config.TEAM_CLASSIFIER_GK_LOCK_MIN_AGREEMENT * n_seen[tid]):
+                continue
+            # Devre arasında kaleler değişir: yalnız izin çevresindeki karelere bakılır
+            near = np.abs(vote_frames - np.clip(vote_frames, frames[0], frames[-1])) <= config.TEAM_CLASSIFIER_GK_SIDE_WINDOW
+            share = float(a_left[near].mean()) if near.any() else 0.5
+            if abs(share - 0.5) >= config.TEAM_CLASSIFIER_GK_SIDE_MARGIN:
+                keepers[tid] = "Team A" if (share > 0.5) == (end == 0) else "Team B"
+        return keepers
+
+    # ----------------------------------------------------------------
     def _collect_final_sample(self, track_id: int, frame: np.ndarray, bbox: List[float]):
         """Video sonu kümelemesi için izden seyrek ve üst sınırlı ton örneği biriktirir."""
         rec = self._final_samples.setdefault(
@@ -1063,6 +1121,16 @@ class TeamClassifier:
             if config.TEAM_CLASSIFIER_SPLIT_TRACKS:
                 team_map.update(self._split_tracks(tids, np.array([centers[g] for g in light]), names))
                 print(f"[TeamClassifier] İz bölme: {len(self.track_splits)} iz, forma rengi rakibe geçtiği anda bölündü.")
+            if config.TEAM_CLASSIFIER_GK_BY_POSITION:
+                kit = np.array([np.linalg.norm(centers[g][1] - centers[g][0]) for g in group])
+                far = dist.min(axis=1) >= np.maximum(config.TEAM_CLASSIFIER_GK_MIN_KIT_DISTANCE,
+                                                     config.TEAM_CLASSIFIER_GK_MIN_KIT_RATIO * kit)
+                odd = {str(tids[i]) for i in np.flatnonzero(np.bincount(track, weights=(far - 0.5) * part_w) > 0)}
+                odd |= {str(new_id) for tid in odd for _, new_id in self.track_splits.get(tid, ())}
+                keepers = self._keepers_by_position(team_map, odd)
+                changed = sum(team_map[tid] != team for tid, team in keepers.items())
+                team_map.update(keepers)
+                print(f"[TeamClassifier] Konumdan kaleci: {len(keepers)} iz, {changed} izin takımı değişti.")
 
         ok = share >= config.TEAM_CLASSIFIER_MIN_TEAM_SHARE
         self.team_separation = {"status": "ok" if ok else "failed", "smaller_team_share": round(share, 3)}
