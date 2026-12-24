@@ -45,6 +45,7 @@ from modules.pitch_calibrator import (
     HybridPitchCalibrator,
 )
 from modules.rfdetr_pitch_calibrator import RFDETRPitchCalibrator
+from modules.stage_ahead import iter_stage_ahead
 from modules.data_exporter import DataExporter
 from modules.match_analytics import MatchAnalyzer
 from modules.ml_analyzer import MLAnalyzer
@@ -236,6 +237,7 @@ def main():
 
     motion_tracker = CameraMotionTracker()
     hybrid_calibrator = None
+    cal_transformer = transformer
 
     if transformer.is_calibrated:
         if manual_points_configured:
@@ -252,9 +254,13 @@ def main():
         else:
             auto_calibrator = AutoPitchCalibrator()
         if auto_calibrator.is_available:
+            # Kalibrasyon ayrı iş parçacığında ilerlerse kendi (gölge) dönüştürücüsünü kullanır;
+            # sonraki aşama her karenin homografi anlık görüntüsünü `transformer`a uygular.
+            if int(getattr(config, "CALIBRATION_AHEAD_FRAMES", 0) or 0) > 0:
+                cal_transformer = PerspectiveTransformer(quiet=True)
             hybrid_calibrator = HybridPitchCalibrator(
                 calibrator=auto_calibrator,
-                transformer=transformer,
+                transformer=cal_transformer,
                 motion_tracker=motion_tracker,
             )
             print(
@@ -299,8 +305,9 @@ def main():
         )
 
         try:
-            def process_frame(frame_idx, frame, raw_detections):
-                # 1) Kamera hareketini (pan/tilt/zoom) ve sahne kesmesini tahmin et -- Adım 5 / Phase A2
+            def calibrate_frame(item):
+                """Kamera hareketi + kalibrasyon; sonraki aşamanın ihtiyaç duyduğu durumun anlık görüntüsünü döndürür."""
+                frame_idx, frame, raw_detections = item
                 if hybrid_calibrator is not None:
                     motion_matrix = hybrid_calibrator.process_frame(
                         frame_idx, frame, raw_detections
@@ -309,9 +316,22 @@ def main():
                     motion_matrix = motion_tracker.update(frame, raw_detections)
                 else:
                     motion_matrix = None
+                return (
+                    motion_matrix,
+                    bool(getattr(motion_tracker, "scene_cut_detected", False)),
+                    hybrid_calibrator.frame_info if hybrid_calibrator is not None else None,
+                    cal_transformer.homography_matrix,
+                    cal_transformer.is_calibrated,
+                )
+
+            def process_frame(frame_idx, frame, raw_detections, cal):
+                # 1) Kamera hareketi (pan/tilt/zoom) ve sahne kesmesi -- Adım 5 / Phase A2
+                motion_matrix, scene_cut, cal_info, cal_h, cal_ok = cal
+                if cal_transformer is not transformer:
+                    transformer.homography_matrix, transformer.is_calibrated = cal_h, cal_ok
 
                 # Sahne kesmesi tespit edildiyse aktif oyuncu/top izlerini sıfırla
-                if getattr(motion_tracker, "scene_cut_detected", False):
+                if scene_cut:
                     if hasattr(player_tracker, "on_scene_cut"):
                         player_tracker.on_scene_cut()
                     if hasattr(ball_tracker, "on_scene_cut"):
@@ -357,7 +377,7 @@ def main():
                         else None
                     )
                     if hybrid_calibrator is not None:
-                        log_info = hybrid_calibrator.frame_info
+                        log_info = cal_info
                     else:
                         log_info = {"source": "manual" if effective_h is not None else "none"}
                     homography_log.write(frame_idx, log_info, effective_h)
@@ -365,11 +385,11 @@ def main():
                 # A2-3: kalibrasyon sıçrama karesi -> mesafe/hız hesabında segment bölünür
                 calib_reset = bool(
                     hybrid_calibrator is not None
-                    and hybrid_calibrator.frame_info.get("calib_reset")
+                    and cal_info.get("calib_reset")
                 )
                 if hybrid_calibrator is not None:
-                    bdx = float(hybrid_calibrator.frame_info.get("blend_dx_m") or 0.0)
-                    bdy = float(hybrid_calibrator.frame_info.get("blend_dy_m") or 0.0)
+                    bdx = float(cal_info.get("blend_dx_m") or 0.0)
+                    bdy = float(cal_info.get("blend_dy_m") or 0.0)
                     if (abs(bdx) > 1e-9 or abs(bdy) > 1e-9) and hasattr(exporter, "set_frame_blend_shift"):
                         exporter.set_frame_blend_shift(frame_idx, bdx, bdy)
                 for det in all_tracked:
@@ -391,10 +411,16 @@ def main():
                         annotated_frame = vp.overlay_minimap(annotated_frame, minimap)
                     vp.write_frame(annotated_frame)
 
-            for f_idx, f, raw_detections in iter_frame_detections(
+            detections_iter = iter_frame_detections(
                 vp.read_frames(), detector, batch_size, max_frames=args.max_frames
-            ):
-                process_frame(f_idx, f, raw_detections)
+            )
+            ahead = int(getattr(config, "CALIBRATION_AHEAD_FRAMES", 0) or 0)
+            if ahead > 0 and hybrid_calibrator is not None:
+                staged = iter_stage_ahead(detections_iter, calibrate_frame, ahead)
+            else:
+                staged = ((item, calibrate_frame(item)) for item in detections_iter)
+            for (f_idx, f, raw_detections), cal in staged:
+                process_frame(f_idx, f, raw_detections, cal)
 
             # --- Video döngüsü bitti: Adım 6 dışa aktarım ---
             print("\n" + "=" * 60)

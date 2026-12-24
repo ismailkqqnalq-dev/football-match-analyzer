@@ -123,6 +123,10 @@ VIDEO_PREFETCH_QUEUE_SIZE = 12
 # Tespit (GPU) ayrı iş parçacığında, takip/kalibrasyonun (CPU) bu kadar batch önünde yürür (0 = kapalı)
 DETECTION_PREFETCH_BATCHES = 1
 
+# Kalibrasyon/kamera hareketi aşaması ayrı iş parçacığında, takip + takım + dışa aktarımın bu kadar
+# kare önünde yürür (yalnızca otomatik kalibrasyonda; 0 = kapalı, eski sıralı yol). Çıktı aynıdır.
+CALIBRATION_AHEAD_FRAMES = 4
+
 # Tespit güven eşiği: Bu değerin altındaki tespitler göz ardı edilir.
 DETECTION_CONFIDENCE_THRESHOLD = 0.3
 
