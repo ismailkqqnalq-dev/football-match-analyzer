@@ -153,6 +153,23 @@ def test_kalibrasyonsuz_piksel_yedegi():
     assert len(select_ball_path(_frame(rows), FPS, params=P)) >= 38
 
 
+def test_metresiz_aday_denetimi_yedek_topu_ve_isigi_eler():
+    on = BallPathParams(no_pitch_guard=True)
+    # kalibrasyon yok: kenarda duran yedek top daha güvenli, oyundaki top hareketli
+    rows = [r for f in range(150) for r in (_c(f, 60, 5, conf=0.8), _c(f, 20 + 0.2 * f, 40, conf=0.7))]
+    spare = _frame(rows).assign(pitch_x=np.nan, pitch_y=np.nan)
+    assert (select_ball_path(spare, FPS, params=P)["y1"] < 100).mean() > 0.9
+    assert (select_ball_path(spare, FPS, params=on)["y1"] > 500).mean() > 0.9
+    # kare kalibre, aday ufkun üstünde (metresi yok) ve kamerayla birlikte kayıyor: düşük güvenli ışık elenir, güvenli top kalır
+    for conf, keep in ((0.28, False), (0.8, True)):
+        rows = []
+        for f in range(60):
+            light = dict(_c(f, 20 + 0.5 * f, 2, conf=conf), pitch_x=np.nan, pitch_y=np.nan)
+            rows += [light, _c(f, 50, 30, conf=0.01)]
+        assert len(select_ball_path(_frame(rows), FPS, params=P)) > 50
+        assert (len(select_ball_path(_frame(rows), FPS, params=on)) > 50) == keep
+
+
 def _export_dir(tmp_path, with_ball_rows=True):
     cols = ["frame_idx", "timestamp_sec", "track_id", "class_name", "team", "confidence", "is_predicted",
             "bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2", "pixel_x", "pixel_y", "pitch_x", "pitch_y",

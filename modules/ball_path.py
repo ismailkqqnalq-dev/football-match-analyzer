@@ -73,6 +73,7 @@ class BallPathParams:
     foot_zone_pad: float = 0.3    # ayak bölgesinin yanlara/aşağı taşma payı (kutu genişliği oranı)
     min_keep_conf: float = 0.0    # bunun altındaki seçilmiş adaylar yazılmaz
     air_ball: bool = False        # havadaki top: yere izdüşümü anlamsız olan adayda süreklilik pikselden, saha dışı cezası yok
+    no_pitch_guard: bool = False  # saha metresi olmayan aday da denetlensin: ufuk üstü düşük güvenli ışık saha dışı, duran yedek top (pikselde) duran nesne sayılır
 
     @classmethod
     def from_config(cls) -> "BallPathParams":
@@ -221,6 +222,11 @@ def static_runs(c: pd.DataFrame, fps: float, cell_m: float, gap_sec: float = 1.0
 def static_factor(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarray:
     """0..1: adayın "duran nesne" olma derecesi (süre `static_run0_sec`'ten sonra artar)."""
     sr = static_runs(c, fps, p.static_cell_m)
+    if p.no_pitch_guard:
+        nan = c["pitch_x"].isna().to_numpy()
+        d = c[nan]
+        d = d.assign(pitch_x=(d["x1"] + d["x2"]) / 2 / p.px_per_m, pitch_y=(d["y1"] + d["y2"]) / 2 / p.px_per_m)
+        sr[nan] = static_runs(d, fps, p.static_cell_m)
     return np.clip((sr - p.static_run0_sec) / max(p.static_span_sec, 1e-6), 0.0, 1.0)
 
 
@@ -268,6 +274,9 @@ def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarra
     if "airborne" in c.columns:
         excess = np.where(c["airborne"].to_numpy(dtype=bool), 0.0, excess)
     e = e - np.minimum(p.off_pen_per_m * excess, p.off_pen_cap) * s
+    if p.no_pitch_guard:  # kare kalibre (başka adayın metresi var) ama bu adayın yok: ufuk çizgisinin üstünde
+        calibrated = c.groupby("frame_idx")["pitch_x"].transform("count").to_numpy() > 0
+        e = e - np.where(np.isnan(px) & calibrated & (c["conf"].to_numpy(dtype=float) < p.tau), p.off_pen_cap, 0.0) * s
     if p.static_pen > 0:
         e = e - p.static_pen * static_factor(c, fps, p) * s
     if "zone" in c.columns:

@@ -287,6 +287,9 @@ BALL_PATH_RFDETR_GAMMA = 2.0   # güven üssü: RF-DETR güvenini YOLO ölçeği
 # 2026-12-24, görülmüş 3 klip: mac4 +87, mac5 +58 yeni seçim (gözle bakılan 68/68 gerçek top), mac3 aynı; pas ve kayıp sayıları değişmedi.
 # VARSAYILAN AÇIK: pas sınavında (görülmemiş 2 maç) pas ve kayıp sayılarını değiştirmedi, bozmadı.
 BALL_PATH_AIR_BALL = True
+# Saha metresi olmayan adaylar (kalibrasyon kopunca ya da ufkun üstünde) duran nesne ve saha dışı cezasından kaçıyordu: yol,
+# çizgi kenarındaki yedek topu ya da gece göğündeki ışığı seçebiliyordu. Açıkken bu adaylar da denetlenir. VARSAYILAN KAPALI: ölçülüyor.
+BALL_PATH_NO_PITCH_GUARD = False
 
 # ------------------------------------------------------------------
 # TAKIM SINIFLANDIRMA (K-MEANS) AYARLARI
