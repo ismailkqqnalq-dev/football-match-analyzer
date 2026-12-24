@@ -702,6 +702,7 @@ class RFDETRPitchCalibrator:
             chosen = self._refine_selected_with_lines(frame, chosen, pixel_pts, chosen_m)
 
         self.last_side = chosen.side if chosen.success else None
+        chosen.pixel_pts, chosen.meter_pts = pixel_pts, chosen_m
         return chosen
 
     # ----------------------------------------------------------------

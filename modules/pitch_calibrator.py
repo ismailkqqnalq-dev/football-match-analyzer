@@ -71,6 +71,8 @@ class CalibrationResult:
     reason: str = ""
     line_inlier_ratio: Optional[float] = None  # çizgiye oturtma uygulandıysa: çizgiye oturan örnek oranı
     side: Optional[str] = None  # yarı saha şablonunda seçilen taraf ("L" | "R" | None)
+    pixel_pts: Optional[np.ndarray] = None  # ölçümün bütün geçerli noktaları (piksel) ve saha karşılıkları (metre)
+    meter_pts: Optional[np.ndarray] = None
 
 
 # Nokta kümesinin kendisinin tablo kurmaya elverişsiz olduğu başarısızlıklar (çizgiye oturtma denenmez)
@@ -934,6 +936,11 @@ class AutoPitchCalibrator:
 
 _VALID_PROFILES = ("auto", "fixed", "broadcast")
 
+# Ölçüm uzlaşısı (PITCH_CAL_CONSENSUS_WINDOW)
+_CONSENSUS_MIN_MEASUREMENTS = 3
+_CONSENSUS_CURRENT_RATIO = 1.5  # mevcut tablo ölçümlere, ölçümlerin kendi dağılımının bu katından uzaksa değişir
+_CONSENSUS_FUSED_RATIO = 1.3    # ortak oturtma ölçümlerden bu kattan fazla uzaklaşırsa en tutarlı ölçüm kullanılır
+
 
 class HybridPitchCalibrator:
     """
@@ -949,6 +956,8 @@ class HybridPitchCalibrator:
       - fark >  PITCH_CAL_SOFT_M      -> model sonraki PITCH_CAL_CONFIRM_REFRESHES yenilemede
                                          aynı yeri tutarlı gösterirse kabul; göstermezse aykırı
       - doğrulanan fark > PITCH_CAL_HARD_M -> sert geçiş, kare `calib_reset` olarak işaretlenir
+    PITCH_CAL_CONSENSUS_WINDOW > 0 ise (yalnız "broadcast") doğrulama art arda aynı ölçüm yerine
+    son ölçümlerin uzlaşısıyla yapılır (`_consensus_table`).
 
     A2-5 görüntü profili: "fixed" (sabit/geniş kamera) ya da "broadcast" (TV yayını).
     """
@@ -1020,6 +1029,10 @@ class HybridPitchCalibrator:
         # Doğrulama bekleyen model tablosu (çapa koordinatında)
         self._pending_anchor_h: Optional[np.ndarray] = None
         self._pending_count = 0
+
+        # Uzlaşı için son ölçümler: (tablo, noktalar piksel, noktalar metre), çapa koordinatında
+        self.consensus_window = max(0, int(getattr(config, "PITCH_CAL_CONSENSUS_WINDOW", 0)))
+        self._recent: List[Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]] = []
 
         # Yumuşak geçiş durumu (referans dörtgenin saha koordinatları arasında)
         self._blend_quad_img: Optional[np.ndarray] = None
@@ -1179,17 +1192,89 @@ class HybridPitchCalibrator:
             self._fixed_candidates = [c @ motion for c in self._fixed_candidates]
             if self._pending_anchor_h is not None:
                 self._pending_anchor_h = self._pending_anchor_h @ motion
+            inv_m = self._safe_inv(motion) if self._recent else None
+            self._recent = [
+                (h @ motion, None if px is None else self._project(inv_m, px), m)
+                for h, px, m in self._recent
+            ] if inv_m is not None else []
             reanchored = self.motion_tracker.reanchor(
                 frame, raw_detections, keep_keyframe_bank=True, prev_cumulative=motion
             )
         else:
             self._fixed_candidates = []
+            self._recent = []
             self._clear_pending()
             reanchored = self.motion_tracker.reanchor(
                 frame, raw_detections, keep_keyframe_bank=False
             )
         self._reanchored_since_prev = True
         return reanchored
+
+    # ----------------------------------------------------------------
+    # Ölçüm uzlaşısı
+    # ----------------------------------------------------------------
+    def _remember_measurement(self, res: Any, motion: Optional[np.ndarray] = None) -> None:
+        """Ölçümü çapa koordinatına taşıyıp son `consensus_window` ölçüm arasına ekler (motion yoksa kare = çapa)."""
+        if self.consensus_window <= 0:
+            return
+        to_anchor = np.eye(3) if motion is None else np.asarray(motion, dtype=np.float64)
+        inv_m = self._safe_inv(to_anchor)
+        h = self._normalize_matrix(res.homography_matrix)
+        if inv_m is None or h is None:
+            return
+        px, m = getattr(res, "pixel_pts", None), getattr(res, "meter_pts", None)
+        if px is not None and m is not None:
+            px = self._project(to_anchor, px)
+        self._recent.append((h @ inv_m, px, m))
+        self._recent = self._recent[-self.consensus_window:]
+
+    def _consensus_table(
+        self, motion: np.ndarray, e_flow: np.ndarray, frame_shape: Tuple[int, ...]
+    ) -> Optional[np.ndarray]:
+        """
+        Son ölçümler mevcut tablonun yanlış olduğunda uzlaşıyorsa geçilecek tabloyu, yoksa None döndürür.
+        Eşik ölçümlerin kendi dağılımına göredir: gürültülü sahada tek tek ölçümler SOFT içinde tutmasa da
+        hepsinden uzak kalan tablo yakalanır; tek aykırı ölçüm ortancayı değiştiremez.
+        """
+        tables = [self._normalize_matrix(h @ motion) for h, _, _ in self._recent]
+        if len(tables) < _CONSENSUS_MIN_MEASUREMENTS or any(t is None for t in tables):
+            return None
+        tables = [self._canonical_sign(t, frame_shape) for t in tables]
+
+        def spread(h: np.ndarray, others: List[np.ndarray]) -> float:
+            ds = [self.disagreement_m(h, o, frame_shape) for o in others]
+            return float(np.median([math.inf if d is None else d for d in ds]))
+
+        spreads = [spread(t, tables[:i] + tables[i + 1:]) for i, t in enumerate(tables)]
+        best = int(np.argmin(spreads))
+        noise = max(self.soft_m, spreads[best])
+        if not math.isfinite(noise) or spread(e_flow, tables) <= max(
+            self.soft_m, _CONSENSUS_CURRENT_RATIO * spreads[best]
+        ):
+            return None
+        fused = self._fuse_recent_points(motion, frame_shape)
+        if fused is not None and spread(fused, tables) <= _CONSENSUS_FUSED_RATIO * noise:
+            return fused
+        return tables[best]
+
+    def _fuse_recent_points(
+        self, motion: np.ndarray, frame_shape: Tuple[int, ...]
+    ) -> Optional[np.ndarray]:
+        """Son ölçümlerin noktalarını mevcut kareye taşıyıp tek tablo oturtur (kamera döndükçe nokta alanı genişler)."""
+        inv_m = self._safe_inv(motion)
+        pairs = [(px, m) for _, px, m in self._recent if px is not None and m is not None]
+        if inv_m is None or not pairs:
+            return None
+        px = self._project(inv_m, np.vstack([p for p, _ in pairs]))
+        m = np.vstack([w for _, w in pairs])
+        ok = np.isfinite(px).all(axis=1)
+        if int(ok.sum()) < 4:
+            return None
+        ransac_px = float(getattr(config, "PITCH_RFDETR_RANSAC_PX", 15.0))
+        h_m_to_px, _ = cv2.findHomography(m[ok], px[ok], cv2.RANSAC, ransac_px, maxIters=5000)
+        h = None if h_m_to_px is None else self._safe_inv(h_m_to_px)
+        h = None if h is None else self._normalize_matrix(h)
+        return None if h is None else self._canonical_sign(h, frame_shape)
 
     def _clear_pending(self, rejected: bool = False) -> None:
         if rejected and self._pending_count > 0:
@@ -1376,9 +1461,13 @@ class HybridPitchCalibrator:
         frame: np.ndarray,
         raw_detections: Optional[List[Dict]],
         motion: np.ndarray,
-        h_kp_raw: np.ndarray,
+        cal_res: Any,
     ) -> np.ndarray:
         """A2-3 kademeli karar kuralı."""
+        h_kp_raw = cal_res.homography_matrix
+        consensus = self.consensus_window > 0 and self.profile == "broadcast"
+        if consensus:
+            self._remember_measurement(cal_res, motion)
         self.last_calibration_frame = frame_idx
         self.frame_info["source"] = "flow"
         h_kp = self._normalize_matrix(h_kp_raw)
@@ -1405,6 +1494,20 @@ class HybridPitchCalibrator:
             return self._accept_blend(
                 frame, raw_detections, motion, e_flow, h_kp, d, "periodic_refresh"
             )
+
+        if consensus:
+            target = self._consensus_table(motion, e_flow, frame.shape)
+            if target is None:
+                self.stats["pending"] += 1
+                return motion
+            d = self.disagreement_m(e_flow, target, frame.shape)
+            if d is not None and d <= self.hard_m:
+                self.stats["confirmed_blend"] += 1
+                return self._accept_blend(
+                    frame, raw_detections, motion, e_flow, target, d, "confirmed_refresh"
+                )
+            self.stats["confirmed_hard_reset"] += 1
+            return self._accept_hard(frame, raw_detections, motion, target, "confirmed_reset")
 
         # SOFT üstü: doğrulama bekle
         inv_m = self._safe_inv(motion)
@@ -1598,9 +1701,7 @@ class HybridPitchCalibrator:
             self._last_health_frame = frame_idx
             res = self._calibrate(frame)
             if getattr(res, "success", False) and res.homography_matrix is not None:
-                return self._gated_refresh(
-                    frame_idx, frame, raw_detections, motion, res.homography_matrix
-                )
+                return self._gated_refresh(frame_idx, frame, raw_detections, motion, res)
         if not self._advance_active_blend():
             self.frame_info["source"] = "flow"
         return motion
@@ -1665,6 +1766,7 @@ class HybridPitchCalibrator:
                     frame_idx, frame, raw_detections, cal_res.homography_matrix, reason=reason
                 )
                 if locked_m is not None:
+                    self._remember_measurement(cal_res)
                     if self.profile == "fixed" and not self._fixed_locked:
                         h0 = self._normalize_matrix(cal_res.homography_matrix)
                         if h0 is not None:
@@ -1700,7 +1802,7 @@ class HybridPitchCalibrator:
                         self._fixed_candidates.append(h @ inv_m)
                         self._fixed_candidates = self._fixed_candidates[-self.fixed_candidates_target:]
                 return self._gated_refresh(
-                    frame_idx, frame, raw_detections, motion_matrix, cal_res.homography_matrix
+                    frame_idx, frame, raw_detections, motion_matrix, cal_res
                 )
             # Başarısız olursa last_calibration_frame güncellenmez -> sonraki karede yeniden dener.
 
