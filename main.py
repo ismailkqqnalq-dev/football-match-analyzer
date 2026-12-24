@@ -141,7 +141,7 @@ def parse_args(argv=None):
         "--pitch-keypoint-source",
         choices=["yolo_pose", "rfdetr", "rfdetr_json"],
         default=None,
-        help="Otomatik saha kalibrasyon anahtar nokta kaynağı: 'yolo_pose' (eski), 'rfdetr' (v7 noktalarını kendisi üretir) veya 'rfdetr_json' (hazır JSON); verilmezse config ayarı geçerlidir (varsayılan 'auto': v7 kuruluysa 'rfdetr', değilse 'yolo_pose')"
+        help="Otomatik saha kalibrasyon anahtar nokta kaynağı: 'yolo_pose' (eski), 'rfdetr' (RF-DETR noktalarını kendisi üretir) veya 'rfdetr_json' (hazır JSON); verilmezse config ayarı geçerlidir (varsayılan 'auto': RF-DETR kuruluysa 'rfdetr', değilse 'yolo_pose')"
     )
     parser.add_argument(
         "--pitch-keypoints-json",

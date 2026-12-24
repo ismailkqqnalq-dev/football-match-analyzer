@@ -31,7 +31,10 @@ class PitchModelRun:
 
     def summary(self, stats: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
         stats = stats or {}
-        calls, success = int(stats.get("model_calls", 0)), int(stats.get("model_success", 0))
+        # Saha modeli her karede çalışmaz: nokta hiç aranmamış karedeki deneme başarısızlık sayılmaz.
+        # Arandığı hâlde nokta bulunamayan kare paydada kalır.
+        unsampled = int(stats.get("model_unsampled", 0))
+        calls, success = int(stats.get("model_calls", 0)) - unsampled, int(stats.get("model_success", 0))
         return {
             "requested": "rfdetr",
             "used": "yolo_pose" if self.error else "rfdetr",
@@ -41,17 +44,20 @@ class PitchModelRun:
             "sampled_frames": self.meta.get("sampled_frames"),
             "calibration_calls": calls,
             "calibration_success": success,
+            "calibration_unsampled": unsampled,
             "calibration_success_pct": round(100.0 * success / calls, 1) if calls else None,
         }
 
     def print_summary(self, stats: Optional[Dict[str, int]] = None) -> None:
         s = self.summary(stats)
-        name = "ESKİ YOLO modeli" if self.error else "RF-DETR (v7)"
+        name = "ESKİ YOLO modeli" if self.error else f"RF-DETR ({Path(self.weights_path).stem})" if self.weights_path else "RF-DETR"
         rate = (
             f"%{s['calibration_success_pct']} ({s['calibration_success']}/{s['calibration_calls']})"
             if s["calibration_calls"]
             else "ölçülemedi (hiç kalibrasyon denemesi yok)"
         )
+        if s["calibration_unsampled"]:
+            rate += f"; saha noktası üretilmeyen {s['calibration_unsampled']} karedeki deneme sayılmadı"
         print(f"[Saha Modeli] Kullanılan: {name} | kalibrasyon başarısı: {rate}")
         if self.error:
             print(f"[Saha Modeli] UYARI: RF-DETR kullanılamadı: {self.error}")

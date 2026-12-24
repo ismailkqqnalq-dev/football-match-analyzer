@@ -115,8 +115,8 @@ RFDETR_PYTHON_PATH = os.environ.get("FOOTBALL_RFDETR_PYTHON") or r"C:\football_d
 RFDETR_TIMEOUT_BASE_SEC = 600.0
 RFDETR_TIMEOUT_VIDEO_FACTOR = 4.0
 PITCH_RFDETR_STEP = 20  # "rfdetr" kaynağı her N karede bir nokta üretir; yenileme aralığını (40) bölmeli, 40 ise 2. maçta bozdu
-# "auto" (varsayılan: v7 ağırlığı ve RF-DETR ortamı varsa "rfdetr", yoksa uyarıyla "yolo_pose") | "yolo_pose" |
-# "rfdetr" (v7 noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON). Seçimi modules/pitch_keypoint_runner.py yapar.
+# "auto" (varsayılan: RF-DETR ağırlığı ve ortamı varsa "rfdetr", yoksa uyarıyla "yolo_pose") | "yolo_pose" |
+# "rfdetr" (RF-DETR noktalarını kendisi üretir) | "rfdetr_json" (hazır JSON). Seçimi modules/pitch_keypoint_runner.py yapar.
 # Üç maçta saha içine düşen oyuncu oranı, yolo_pose -> v7: %35 -> %97, %11 -> %83, %37 -> %90.
 PITCH_KEYPOINT_SOURCE = os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") or "auto"
 PITCH_KEYPOINT_JSON_PATH = os.environ.get("FOOTBALL_PITCH_KEYPOINT_JSON_PATH") or ""
