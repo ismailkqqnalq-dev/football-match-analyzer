@@ -72,6 +72,7 @@ class BallPathParams:
     foot_zone_frac: float = 0.25  # kutunun alt bu oranı ayak bölgesi
     foot_zone_pad: float = 0.3    # ayak bölgesinin yanlara/aşağı taşma payı (kutu genişliği oranı)
     min_keep_conf: float = 0.0    # bunun altındaki seçilmiş adaylar yazılmaz
+    air_ball: bool = False        # havadaki top: yere izdüşümü anlamsız olan adayda süreklilik pikselden, saha dışı cezası yok
 
     @classmethod
     def from_config(cls) -> "BallPathParams":
@@ -223,6 +224,37 @@ def static_factor(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarray:
     return np.clip((sr - p.static_run0_sec) / max(p.static_span_sec, 1e-6), 0.0, 1.0)
 
 
+def _reach_m(gap_sec, p: BallPathParams):
+    """Topun `gap_sec` saniyede gidebileceği en uzun mesafe (m)."""
+    return p.r0_m + p.vmax_mps * gap_sec
+
+
+def airborne_mask(c: pd.DataFrame, fps: float, p: BallPathParams, break_frames: Iterable[int] = ()) -> np.ndarray:
+    """True: aday görüntüde yakın bir komşuyla sürüyor ama yere izdüşümü topun hızını aşıyor; yani yerde olamaz.
+
+    Yerdeki yedek top, bayrak, yan sahadaki top yere izdüşümde yavaş kalır ve işaretlenmez. Komşu, `max_gap_sec`
+    içinde, aynı kırılma aralığında ve güveni `tau` üstünde olmalıdır (gürültü adayları kanıt sayılmaz).
+    """
+    out = np.zeros(len(c), dtype=bool)
+    xy = c[["pitch_x", "pitch_y"]].to_numpy(dtype=float)
+    idx = np.flatnonzero((c["conf"].to_numpy(dtype=float) >= p.tau) & ~np.isnan(xy).any(axis=1))
+    idx = idx[np.argsort(c["frame_idx"].to_numpy()[idx], kind="stable")]
+    f = c["frame_idx"].to_numpy()[idx]
+    seg = np.searchsorted(np.array(sorted(set(break_frames)), dtype=np.int64), f, side="right")
+    xy = xy[idx]
+    q = ((c[["x1", "y1"]].to_numpy(dtype=float) + c[["x2", "y2"]].to_numpy(dtype=float)) / 2)[idx]
+    max_gap = max(1, int(round(p.max_gap_sec * fps)))
+    for i in range(len(idx)):
+        j = np.arange(np.searchsorted(f, f[i], side="right"), np.searchsorted(f, f[i] + max_gap, side="right"))
+        j = j[seg[j] == seg[i]]
+        reach = _reach_m((f[j] - f[i]) / fps, p)
+        hit = j[(np.hypot(*(q[j] - q[i]).T) / p.px_per_m <= reach) & (np.hypot(*(xy[j] - xy[i]).T) > reach)]
+        if len(hit):
+            out[idx[i]] = True
+            out[idx[hit]] = True
+    return out
+
+
 def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarray:
     """Adayın kendi başına puanı (süreklilikten bağımsız)."""
     s = 25.0 / fps
@@ -233,6 +265,8 @@ def emission_scores(c: pd.DataFrame, fps: float, p: BallPathParams) -> np.ndarra
         ex = np.maximum(0.0, np.maximum(-px, px - config.PITCH_LENGTH_M) - p.off_margin_m)
         ey = np.maximum(0.0, np.maximum(-py, py - config.PITCH_WIDTH_M) - p.off_margin_m)
     excess = np.nan_to_num(np.hypot(ex, ey))
+    if "airborne" in c.columns:
+        excess = np.where(c["airborne"].to_numpy(dtype=bool), 0.0, excess)
     e = e - np.minimum(p.off_pen_per_m * excess, p.off_pen_cap) * s
     if p.static_pen > 0:
         e = e - p.static_pen * static_factor(c, fps, p) * s
@@ -267,6 +301,8 @@ def select_ball_path(
     c = cands.sort_values(["frame_idx"], kind="stable").reset_index(drop=True)
     if persons is not None and len(persons):
         c = person_evidence(c, persons, fps, p)
+    if p.air_ball:
+        c["airborne"] = airborne_mask(c, fps, p, break_frames)
     e_all = emission_scores(c, fps, p)
     # Duran nesne zinciri süreklilik bonusu da kazanmasın (aksi halde sabit nesne her karede "tutarlı" sayılır)
     cont_w = 1.0 - (static_factor(c, fps, p) if p.static_pen > 0 else 0.0)
@@ -281,6 +317,7 @@ def select_ball_path(
     P = c[["pitch_x", "pitch_y"]].to_numpy(dtype=float)
     Q = ((c[["x1", "y1"]].to_numpy(dtype=float) + c[["x2", "y2"]].to_numpy(dtype=float)) / 2)
     V = ~np.isnan(P).any(axis=1)
+    air = c["airborne"].to_numpy(dtype=bool) if p.air_ball else np.zeros(len(c), dtype=bool)
 
     f_val: List[np.ndarray] = [None] * T
     back: List[np.ndarray] = [None] * T   # (n, 2): önceki grup, önceki aday (-1 = yol başlangıcı, -2 = bu yoldan önce)
@@ -313,8 +350,9 @@ def select_ball_path(
             both = V[pa:pb, None] & V[a:b][None, :]
             dm = np.hypot(P[a:b, 0][None, :] - P[pa:pb, 0][:, None], P[a:b, 1][None, :] - P[pa:pb, 1][:, None])
             dpx = np.hypot(Q[a:b, 0][None, :] - Q[pa:pb, 0][:, None], Q[a:b, 1][None, :] - Q[pa:pb, 1][:, None]) / p.px_per_m
+            both &= ~(air[pa:pb, None] & air[a:b][None, :])  # ikisi de havadaysa metre anlamsız: piksele bak
             d = np.where(both, dm, dpx)
-            reach = p.r0_m + p.vmax_mps * g
+            reach = _reach_m(g, p)
             excess = np.maximum(0.0, d - reach)
             sc = (f_val[tp][:, None] + np.where(excess == 0, p.cont_bonus * s * cont_w[a:b][None, :], 0.0)
                   - p.excess_cost * excess - p.gap_cost * s * (dt - 1))

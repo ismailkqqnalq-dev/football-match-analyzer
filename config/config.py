@@ -279,6 +279,9 @@ RFDETR_BALL_MODEL_PATH = (
 BALL_PATH_RFDETR_CONF = 0.03   # aday eşiği (ham güven)
 BALL_PATH_RFDETR_GAMMA = 2.0   # güven üssü: RF-DETR güvenini YOLO ölçeğine yaklaştırır (conf ** üs)
 # Yol ağırlıkları (BallPathParams alanlarının BALL_PATH_<AD> karşılıkları; yoksa dataclass varsayılanı geçerli)
+# Havadaki top: yere izdüşümü saha dışına/uzağa savrulan ama görüntüde düzgün giden top elenmesin (modules/ball_path.py airborne_mask).
+# 2026-12-24, görülmüş 3 klip: mac4 +87, mac5 +58 yeni seçim (gözle bakılan 68/68 gerçek top), mac3 aynı; pas ve kayıp sayıları değişmedi.
+BALL_PATH_AIR_BALL = False
 
 # ------------------------------------------------------------------
 # TAKIM SINIFLANDIRMA (K-MEANS) AYARLARI
