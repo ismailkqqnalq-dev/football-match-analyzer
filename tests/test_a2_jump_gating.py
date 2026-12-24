@@ -520,3 +520,34 @@ def test_soft_blend_keeps_visible_side_positive_when_horizon_is_in_frame():
     got = pt.transform_point(640.0, 520.0, homography_matrix=h)
     assert got is not None
     assert got == pytest.approx(tuple(hybrid._project(h_true, PLAYER_PX)[0]), abs=1e-3)
+
+
+def _stuck_run(monkeypatch, rel_tol, offset_fn):
+    """Flow 100. kareden sonra 80 piksel yanlış; ölçümler `offset_fn` (metre) kadar oynar."""
+    monkeypatch.setattr(config, "PITCH_CAL_CONFIRM_REL_TOL", rel_tol)
+    cal = NoisyKeypointCalibrator(sigma_px=0.0, meter_offset_fn=offset_fn)
+    flow = FakeFlow(lambda t: np.array([80.0, 0.0]) if t > 100 else np.zeros(2))
+    hybrid, pt = _make_hybrid(cal, flow)
+    positions, _ = _run(hybrid, pt, 300)
+    return hybrid, float(np.linalg.norm(positions[-1] - _true_player_pitch()))
+
+
+def test_relative_tolerance_frees_table_stuck_far_from_noisy_measurements(monkeypatch):
+    # Ölçümler birbirinden 1,5 m oynuyor (1 m sınırının üstü) ama tablo hepsinden çok daha uzakta
+    noisy = lambda c: (0.75 if c % 2 else -0.75, 0.0)  # noqa: E731
+    assert config.PITCH_CAL_CONFIRM_REL_TOL == 0.0  # varsayılan kapalı
+    _, stuck = _stuck_run(monkeypatch, 0.0, noisy)
+    hybrid, freed = _stuck_run(monkeypatch, 0.5, noisy)
+    assert stuck > config.PITCH_CAL_HARD_M
+    assert freed < 1.5 and hybrid.stats["confirmed_hard_reset"] == 1
+
+
+def test_relative_tolerance_still_rejects_scattered_measurements(monkeypatch):
+    # Birbirinden de tablodan da uzak ölçümler (her biri başka yerde) doğrulanmış sayılmaz
+    monkeypatch.setattr(config, "PITCH_CAL_CONFIRM_REL_TOL", 0.5)
+    spots = [(20.0, 0.0), (-20.0, 0.0), (0.0, 20.0), (0.0, -20.0)]
+    cal = NoisyKeypointCalibrator(sigma_px=0.0, meter_offset_fn=lambda c: (0.0, 0.0) if c == 1 else spots[c % 4])
+    hybrid, pt = _make_hybrid(cal, FakeFlow())
+    positions, _ = _run(hybrid, pt, 200)
+    assert hybrid.stats["confirmed_hard_reset"] == 0 and hybrid.stats["rejected_outlier"] > 0
+    assert float(np.linalg.norm(positions[-1] - _true_player_pitch())) < 0.1

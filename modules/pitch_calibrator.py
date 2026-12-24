@@ -988,6 +988,7 @@ class HybridPitchCalibrator:
         self.soft_m = float(getattr(config, "PITCH_CAL_SOFT_M", 1.0))
         self.hard_m = float(getattr(config, "PITCH_CAL_HARD_M", 3.0))
         self.confirm_refreshes = max(0, int(getattr(config, "PITCH_CAL_CONFIRM_REFRESHES", 2)))
+        self.confirm_rel_tol = max(0.0, float(getattr(config, "PITCH_CAL_CONFIRM_REL_TOL", 0.0)))
         self.blend_max_step_m = max(1e-3, float(getattr(config, "PITCH_CAL_BLEND_MAX_STEP_M", 0.05)))
         self.blend_max_speed_mps = float(getattr(config, "PITCH_CAL_BLEND_MAX_SPEED_MPS", 0.25))
         self.blend_max_sec = max(0.0, float(getattr(config, "PITCH_CAL_BLEND_MAX_SEC", 1.0)))
@@ -1417,7 +1418,8 @@ class HybridPitchCalibrator:
                 if pend_now is not None
                 else None
             )
-            if d_cons is not None and d_cons <= self.soft_m:
+            tolerance_m = max(self.soft_m, self.confirm_rel_tol * (d or 0.0))
+            if d_cons is not None and d_cons <= tolerance_m:
                 self._pending_count += 1
             else:
                 if self._pending_count >= 1:
