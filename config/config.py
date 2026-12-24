@@ -376,6 +376,19 @@ TEAM_CLASSIFIER_LIGHT_MIN_TRACKS = 8      # daha az iz görülen ışık bölüm
 # En ağır iki kümenin renk farkı bundan azsa ikisi aynı formadır (ör. güneşte ve gölgede beyaz).
 # Ayar yarısındaki kazancın tamamı tek maçtan (RHz5BwVCTyU).
 TEAM_CLASSIFIER_MIN_KIT_DISTANCE = 6.0
+# Video sonu kümelemesinde parlaklığın ek ağırlığı (1.0 = kapalı, çıktı birebir aynı). Küçük görünen koyu formaya çimin
+# rengi bulaşır (yakında b=-6, uzakta b=+25) ama parlaklığı koyu kalır; 2.0 uzaktaki lacivertleri sarıdan ayırır.
+# Varsayılan KAPALI: kazanç tek görülmüş maçtan (mac6 tam koşu 277 -> 285 / 313); diğer 24 maçta takım doğruluğu aynı
+# (1440 -> 1442 / 1534) ama forması farklı kaleci satırlarında doğru takım 6194 -> 5559 / 9709 düştü.
+TEAM_CLASSIFIER_FINAL_LUMA_GAIN = 1.0
+# True: video sonunda hakem kararı forma ile dedektör birlikte verir. İzin kutularının en az REFEREE_MIN_SHARE'i "hakem"
+# denmişse VE forması yakın takım merkezine iki takım arası farkın REFEREE_MIN_KIT_RATIO katı kadar uzaksa hakemdir;
+# değilse yakın takıma yazılır ("referee" satırları da "player" olur). False: yalnız kutuların çoğunluğuna bakılır.
+# Varsayılan KAPALI: eşikler görülmüş maçlarda seçildi; mac7 tam koşusunda 5 etiketli oyuncu kutusunu hakem yaptı.
+TEAM_CLASSIFIER_REFEREE_BY_KIT = False
+TEAM_CLASSIFIER_REFEREE_MIN_SHARE = 0.2
+TEAM_CLASSIFIER_REFEREE_MIN_KIT_RATIO = 0.5
+TEAM_CLASSIFIER_REFEREE_KEEP_KIT_RATIO = 0.25  # kutuların çoğu zaten "hakem" ise bu kadar uzaklık yeter
 # True: iki rakip çarpışınca takip numarası birinden ötekine kayarsa iz o anda bölünür ve parçaya yeni
 # track_id verilir (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Yalnız forma rengi kalıcı değişmişse VE
 # o anda kutu başka bir kişiyle örtüşmüş ya da oyuncu kaybolmuşsa bölünür (güneş/gölge geçişi bölmesin).

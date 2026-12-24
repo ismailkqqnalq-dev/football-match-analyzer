@@ -908,6 +908,12 @@ class DataExporter:
                         "WHERE track_id = ? AND frame_idx >= ?",
                         [(str(new_id), tid, start) for tid, parts in splits.items() for start, new_id in parts[::-1]],
                     )
+                    if config.TEAM_CLASSIFIER_REFEREE_BY_KIT:  # takıma yazılan izin hakem satırları oyuncu olur
+                        conn.executemany(
+                            f'UPDATE "{self._active_table_name or self._get_table_name()}" SET class_name = ? '
+                            "WHERE track_id = ? AND class_name = ?",
+                            [("player", tid, "referee") for tid, team in team_map.items() if team != "Referee"],
+                        )
                     conn.executemany(
                         f'UPDATE "{self._active_table_name or self._get_table_name()}" SET team = ? '
                         "WHERE track_id = ? AND class_name NOT IN (?, ?, ?)",

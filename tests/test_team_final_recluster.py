@@ -411,3 +411,72 @@ def test_split_ids_reach_csv_and_video(tmp_path, monkeypatch, split_on):
     assert df[df.track_id == 77].frame_idx.min() == N_FRAMES // 2
     assert df[df.track_id == 1].frame_idx.max() == N_FRAMES // 2 - 1
     assert 1 in drawn[0] and 77 not in drawn[0] and drawn[-1][77] == "Team B" and 1 not in drawn[-1]
+
+
+# ---------------------------------------------------------------- TEAM_CLASSIFIER_FINAL_LUMA_GAIN / REFEREE_BY_KIT
+def test_new_kit_settings_are_off_by_default():
+    assert config.TEAM_CLASSIFIER_FINAL_LUMA_GAIN == 1.0
+    assert config.TEAM_CLASSIFIER_REFEREE_BY_KIT is False
+
+
+@pytest.mark.parametrize("gain", [1.0, 2.0])
+def test_luma_gain_scales_only_brightness_of_final_samples(recluster_on, monkeypatch, gain):
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_SPLIT_TRACKS", True)
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_LUMA_GAIN", gain)
+    clf = _run(frames=1)
+    frame, dets = _scene()
+    tone = clf.extract_jersey_color(frame, dets[0]["bbox"], tone=True)
+    for sample in (clf._final_samples[1][2][0][1], clf._split_samples[1][1][0][3]):
+        assert sample == pytest.approx(tone * [gain, 1.0, 1.0])
+
+
+def test_luma_gain_keeps_grass_tinted_dark_kit_in_its_team(recluster_on, monkeypatch):
+    """Ölçülen maç (mac6): uzaktaki lacivertin rengi çimden sarıya kayıyor, parlaklığı koyu kalıyor."""
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_FINAL_LUMA_GAIN", 2.0)
+    kits = [(22.1, 5.0, 5.0)] * 5 + [(31.5, -7.4, 28.9)] * 5 + [(22.2, -4.1, 19.2)]
+    clf = TeamClassifier(n_clusters=2, min_unique_tracks=999)
+    clf.extract_jersey_color = lambda _f, bbox, tone=None: np.add(kits[bbox[0]], 0.05 * bbox[0]).astype(np.float32)
+    clf._note_light_and_classes = _fixed_light(clf)
+    for _ in range(10):
+        clf.assign_teams([{"track_id": t, "class_name": "player", "bbox": [t]} for t in range(len(kits))], None)
+    final = clf.recluster_teams()
+    assert {t for t, x in final.items() if x == final["0"]} == {"0", "1", "2", "3", "4", "10"}
+
+
+def _run_with_referee_boxes(shares):
+    """`shares`: iz -> 10 karenin kaçında tespit "hakem" diyor."""
+    clf = TeamClassifier(n_clusters=2)
+    frame, dets = _scene()
+    for f in range(N_FRAMES):
+        clf.assign_teams([d | {"class_name": "referee" if f % 10 >= 10 - shares.get(d["track_id"], 0) else "player"}
+                          for d in dets], frame)
+    return clf
+
+
+def test_referee_by_kit_needs_both_an_odd_kit_and_detector_votes(recluster_on, monkeypatch):
+    shares = {5: 3, 6: 7}  # turuncu hakem çoğu karede oyuncu, beyaz oyuncu çoğu karede hakem sanılıyor
+    off = _run_with_referee_boxes(shares).recluster_teams()
+    assert off["5"] in ("Team A", "Team B") and "6" not in off, "hata yeniden üretilmeli"
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_REFEREE_BY_KIT", True)
+    on = _run_with_referee_boxes(shares).recluster_teams()
+    assert on["5"] == "Referee" and on["6"] == on["7"] != on["1"]
+    assert _run_with_referee_boxes({6: 7}).recluster_teams()["5"] != "Referee"  # yalnız aykırı forma yetmez (kaleci olabilir)
+
+
+@pytest.mark.parametrize("flush_interval", [0, 2])
+@pytest.mark.parametrize("by_kit", [False, True])
+def test_exporter_referee_rows_follow_the_track_only_when_on(tmp_path, monkeypatch, flush_interval, by_kit):
+    monkeypatch.setattr(config, "TEAM_CLASSIFIER_REFEREE_BY_KIT", by_kit)
+    ex = DataExporter(fps=25.0, output_dir=str(tmp_path), flush_interval=flush_interval, enable_csv=True, enable_sql=True)
+    for f in range(8):
+        ex.append_frame_data(f, [{"track_id": t, "class_name": c, "team": "Referee", "bbox": [0, 0, 9, 9], "confidence": 0.9}
+                                 for t, c in ((1, "referee"), (2, "referee"), (3, "player"))])
+    ex.postprocess(team_map={})
+    ex.relabel_teams({"1": "Team A", "2": "Referee", "3": "Referee"})
+    csv_df = pd.read_csv(ex.export_to_csv())
+    with sqlite3.connect(ex.export_to_sql()) as conn:
+        sql_df = pd.read_sql_query(f'SELECT * FROM "{config.EXPORT_SQL_TABLE_NAME}"', conn)
+    first = ("player", "Team A") if by_kit else ("referee", "Referee")
+    for df in (csv_df, sql_df):
+        got = {(int(t), c, x) for t, c, x in zip(df.track_id, df.class_name, df.team)}
+        assert got == {(1, *first), (2, "referee", "Referee"), (3, "player", "Referee")}

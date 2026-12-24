@@ -54,14 +54,17 @@ def relabel_players(dets: List[Dict], team_map: Dict[str, str]) -> List[Dict]:
     Oyuncu kayıtlarının takımını `team_map` (metin iz kimliği -> takım) ile yerinde değiştirir; top, kaleci ve
     hakem kayıtlarına dokunmaz. Gerçek hakem izleri haritada yoktur (bkz. `recluster_teams`); haritadaki izin
     "Referee" yazılı oyuncu kaydı, tespitin bir an hakem sanmasından kalmadır ve düzeltilir.
+    `TEAM_CLASSIFIER_REFEREE_BY_KIT` açıkken takıma yazılan izin hakem kayıtları da oyuncu olur.
     """
     for det in dets:
         team = team_map.get(str(det.get("track_id")))
-        if (
-            team is not None
-            and det.get("class_name") not in (config.BALL_CLASS_NAME, "goalkeeper", "referee")
-        ):
-            det["team"] = team
+        if team is None or det.get("class_name") in (config.BALL_CLASS_NAME, "goalkeeper"):
+            continue
+        if det.get("class_name") == "referee":
+            if not config.TEAM_CLASSIFIER_REFEREE_BY_KIT or team == "Referee":
+                continue
+            det["class_name"] = "player"
+        det["team"] = team
     return dets
 
 
@@ -951,6 +954,14 @@ class TeamClassifier:
         return keepers
 
     # ----------------------------------------------------------------
+    def _final_tone(self, frame: np.ndarray, bbox: List[float]) -> Optional[np.ndarray]:
+        """Video sonu kümelemesinin ton örneği; parlaklık `TEAM_CLASSIFIER_FINAL_LUMA_GAIN` ile ağırlıklanır."""
+        feat = self.extract_jersey_color(frame, bbox, tone=True)
+        gain = config.TEAM_CLASSIFIER_FINAL_LUMA_GAIN
+        if feat is None or gain == 1.0:
+            return feat
+        return feat * np.array([gain, 1.0, 1.0], dtype=np.float32)
+
     def _collect_final_sample(self, track_id: int, frame: np.ndarray, bbox: List[float]):
         """Video sonu kümelemesi için izden seyrek ve üst sınırlı ton örneği biriktirir."""
         rec = self._final_samples.setdefault(
@@ -959,7 +970,7 @@ class TeamClassifier:
         rec[0] += 1
         if (rec[0] - 1) % rec[1]:
             return
-        feat = self.extract_jersey_color(frame, bbox, tone=True)
+        feat = self._final_tone(frame, bbox)
         if feat is None:
             return
         rec[2].append((len(self._light_log) - 1, feat))
@@ -995,7 +1006,7 @@ class TeamClassifier:
         rec[0] += 1
         if (rec[0] - 1) % max(1, int(config.TEAM_CLASSIFIER_SPLIT_SAMPLE_STRIDE)):
             return
-        feat = self.extract_jersey_color(frame, bbox, tone=True)
+        feat = self._final_tone(frame, bbox)
         if feat is not None:
             rec[1].append((self.frame_idx, self._last_unsure.get(track_id, -1), len(self._light_log) - 1, feat))
 
@@ -1066,6 +1077,25 @@ class TeamClassifier:
         pair = centers[[0, 2 if k > 2 and same_kit else 1]]
         return pair[np.argsort(pair[:, 0], kind="stable")]
 
+    # ----------------------------------------------------------------
+    def _referees_by_kit(self, centers: Dict[int, np.ndarray], light: np.ndarray, names: Tuple[str, str]) -> Dict[str, str]:
+        """Dedektörün en az bir kez hakem dediği izlerin kararı: forması iki takıma da uymuyorsa "Referee", uyuyorsa o takım."""
+        teams: Dict[str, str] = {}
+        for tid, (_, _, samples) in self._final_samples.items():
+            n_boxes, n_referee = self._class_counts.get(tid, (0, 0))
+            if not samples or not n_referee or tid in self._locked_gk_tracks:
+                continue
+            pair = centers[np.bincount(light[[idx for idx, _ in samples]]).argmax()]
+            dist = np.linalg.norm(np.median([tone for _, tone in samples], axis=0) - pair, axis=1)
+            majority = self._is_referee_track(tid)
+            need = config.TEAM_CLASSIFIER_REFEREE_KEEP_KIT_RATIO if majority else config.TEAM_CLASSIFIER_REFEREE_MIN_KIT_RATIO
+            odd = dist.min() >= need * np.linalg.norm(pair[1] - pair[0])
+            if odd and n_referee >= config.TEAM_CLASSIFIER_REFEREE_MIN_SHARE * n_boxes:
+                teams.update({str(t): "Referee" for t in (tid, *(new for _, new in self.track_splits.get(str(tid), ())))})
+            elif majority:
+                teams[str(tid)] = names[int(dist.argmin())]
+        return teams
+
     def recluster_teams(self) -> Dict[str, str]:
         """
         Takımları bütün videonun iz renkleriyle bir kez yeniden kurar. Işığı belirgin değişen bölümler ayrı
@@ -1121,6 +1151,8 @@ class TeamClassifier:
             if config.TEAM_CLASSIFIER_SPLIT_TRACKS:
                 team_map.update(self._split_tracks(tids, np.array([centers[g] for g in light]), names))
                 print(f"[TeamClassifier] İz bölme: {len(self.track_splits)} iz, forma rengi rakibe geçtiği anda bölündü.")
+            if config.TEAM_CLASSIFIER_REFEREE_BY_KIT:
+                team_map.update(self._referees_by_kit(centers, light, names))
             if config.TEAM_CLASSIFIER_GK_BY_POSITION:
                 kit = np.array([np.linalg.norm(centers[g][1] - centers[g][0]) for g in group])
                 far = dist.min(axis=1) >= np.maximum(config.TEAM_CLASSIFIER_GK_MIN_KIT_DISTANCE,
