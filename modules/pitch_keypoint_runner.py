@@ -1,7 +1,7 @@
 """
 pitch_keypoint_runner.py
 ------------------------
-Saha kaynağı `rfdetr` ise (ya da `auto` iken model kuruluysa) RF-DETR (v7) saha noktalarını analizden önce
+Saha kaynağı `rfdetr` ise (ya da `auto` iken model kuruluysa) RF-DETR saha noktalarını analizden önce
 kendiliğinden üretir.
 
 RF-DETR ana ortamda kurulu değildir; `utils/pitch_keypoints_rfdetr.py` kendi ortamının
@@ -72,7 +72,7 @@ def rfdetr_unavailable_reason() -> Optional[str]:
 def generate_pitch_keypoints(video_path: str, export_dir: str, max_frames: Optional[int] = None) -> PitchModelRun:
     """Saha noktalarını alt süreçte üretip doğrular; her türlü başarısızlıkta `RfdetrRunError` verir."""
     output = Path(export_dir).resolve() / OUTPUT_FILENAME
-    print("[Saha Modeli] RF-DETR (v7) saha noktaları üretiliyor; uzun videoda bu adım dakikalar sürebilir...", flush=True)
+    print("[Saha Modeli] RF-DETR saha noktaları üretiliyor; uzun videoda bu adım dakikalar sürebilir...", flush=True)
     weights = run_rfdetr_script(
         "pitch_keypoints_rfdetr.py", video_path, output, config.RFDETR_PITCH_LOCAL_MODEL_PATH,
         step=config.PITCH_RFDETR_STEP, max_frames=max_frames,

@@ -34,6 +34,7 @@ import numpy as np
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 from modules.pitch_calibrator import AutoPitchCalibrator, CalibrationResult
+from modules.midfield_calibrator import MidfieldCalibrator
 from modules.pitch_line_refiner import PitchLineRefiner
 
 
@@ -229,6 +230,7 @@ class RFDETRPitchCalibrator:
         min_orient_cos: Optional[float] = None,
         line_refine_max_kp_shift_m: Optional[float] = None,
         keypoint_template_half_meters: Optional[Sequence[Tuple[float, float]]] = None,
+        midfield: Optional[bool] = None,
     ):
         self.json_path: str = (
             os.fspath(json_path)
@@ -309,6 +311,13 @@ class RFDETRPitchCalibrator:
             line_refine if line_refine is not None else getattr(config, "PITCH_RFDETR_LINE_REFINE_ENABLED", False)
         )
         self.line_refiner: Optional[PitchLineRefiner] = PitchLineRefiner() if use_refine else None
+
+        use_midfield = bool(
+            midfield if midfield is not None else getattr(config, "PITCH_RFDETR_MIDFIELD_ENABLED", False)
+        )
+        self.midfield: Optional[MidfieldCalibrator] = (
+            MidfieldCalibrator(self.max_reproj_err_px) if use_midfield else None
+        )
 
         # Mevcut AutoPitchCalibrator geometrik doğrulama ve RANSAC yardımcılarını
         # YOLO modeli yüklemeden (model=object()) yeniden kullanır.
@@ -582,6 +591,31 @@ class RFDETRPitchCalibrator:
 
     # ----------------------------------------------------------------
     def estimate_homography_from_19_keypoints(
+        self,
+        keypoints: np.ndarray,
+        frame_shape: Tuple[int, ...],
+        frame: Optional[np.ndarray] = None,
+    ) -> CalibrationResult:
+        """
+        Karenin 19x3 `[x, y, conf]` tahmininden homografi: önce normal yol, o reddederse ve ayar
+        açıksa orta saha yolu (görüntüyle doğrulama şart olduğundan `frame` gerekir).
+        """
+        result = self._estimate_from_half_template(keypoints, frame_shape, frame)
+        if result.success or self.midfield is None or frame is None:
+            return result
+        extracted = self.extract_valid_keypoints(keypoints, frame_shape)
+        if extracted is None:
+            return result
+        H, side, reason = self.midfield.calibrate(frame, *extracted, self._world_templates)
+        if H is None or not self._passes_orientation_check(H, frame_shape):
+            return result
+        self.last_side = side
+        return CalibrationResult(
+            success=True, homography_matrix=H, num_keypoints=len(extracted[1]), reason=reason, side=side
+        )
+
+    # ----------------------------------------------------------------
+    def _estimate_from_half_template(
         self,
         keypoints: np.ndarray,
         frame_shape: Tuple[int, ...],
