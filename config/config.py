@@ -622,6 +622,10 @@ PITCH_CAL_CONFIRM_REFRESHES = 2     # SOFT üstü farkta kabul için gereken ek 
 # ölçümlere, ölçümlerin birbirine olduğundan belirgin uzaksa son ölçümlerin noktaları birlikte oturtulup ona geçilir.
 # Ölçüm gürültüsü SOFT'tan büyük sahalarda tablonun yanlışta takılı kalmasını önler; denenen değer 5.
 PITCH_CAL_CONSENSUS_WINDOW = 0      # varsayılan KAPALI
+# >0: dönen kamera sahne kesmesi sanılmaz. Görüntü merkezi çapadan kare genişliğinin bu katı kadar uzaklaşınca
+# çapa, saha tablosu değişmeden mevcut kareye taşınır (yoksa birikimli matris sınırı aşıp "kesme" sayılır);
+# art arda kareler benzerken yalnız renk tabanı eskidi diye de kesme denmez. Denenen değer 0.5.
+PITCH_CAL_PAN_REBASE_RATIO = 0.0    # varsayılan KAPALI
 PITCH_CAL_BLEND_MAX_STEP_M = 0.05   # yumuşak geçişte referans noktaların kare başına en fazla kayması
 # Yumuşak geçişin saniyedeki en fazla kayması (video hızından bağımsız). Küçük düzeltmelerde
 # sahanın bir anda sıçramasını önler; büyük düzeltmeler ise PITCH_CAL_BLEND_MAX_SEC içinde biter

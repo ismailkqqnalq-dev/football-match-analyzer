@@ -57,6 +57,8 @@ import cv2
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import config
 
+_PAN_MIN_FRAME_CORR = 0.90  # art arda iki karenin renk benzerliği bunun üstündeyse görüntü sürüyor sayılır
+
 # Izgara hücrelerindeki goodFeaturesToTrack çağrıları birbirinden bağımsızdır ve
 # OpenCV GIL'i bıraktığı için iş parçacıklarında paralel koşar (sonuç sırası korunur).
 _FEATURE_POOL: Optional[ThreadPoolExecutor] = None
@@ -1200,12 +1202,17 @@ class CameraMotionTracker:
         thresh_mad_hard = float(getattr(config, "SCENE_CUT_MAD_HARD_THRESHOLD", 0.45))
         thresh_fade = float(getattr(config, "SCENE_CUT_FADE_CORR_THRESHOLD", 0.55))
 
+        # Dönen kamerada renk tabanı eskir: kareler art arda benziyorsa kararı akış geometrisi versin
+        stale_baseline = (
+            float(getattr(config, "PITCH_CAL_PAN_REBASE_RATIO", 0.0)) > 0.0
+            and corr_min >= _PAN_MIN_FRAME_CORR
+        )
         pre_flow_cut = (
             corr_gray < thresh_gray
             or corr_hsv < thresh_hsv
             or (mad_prev > thresh_mad and corr_min < 0.72)
             or mad_prev > thresh_mad_hard
-            or corr_baseline_min < thresh_fade
+            or (corr_baseline_min < thresh_fade and not stale_baseline)
         )
 
         if pre_flow_cut:

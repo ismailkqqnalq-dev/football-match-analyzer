@@ -1033,6 +1033,7 @@ class HybridPitchCalibrator:
         # Uzlaşı için son ölçümler: (tablo, noktalar piksel, noktalar metre), çapa koordinatında
         self.consensus_window = max(0, int(getattr(config, "PITCH_CAL_CONSENSUS_WINDOW", 0)))
         self._recent: List[Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]] = []
+        self.pan_rebase_ratio = float(getattr(config, "PITCH_CAL_PAN_REBASE_RATIO", 0.0))
 
         # Yumuşak geçiş durumu (referans dörtgenin saha koordinatları arasında)
         self._blend_quad_img: Optional[np.ndarray] = None
@@ -1209,6 +1210,20 @@ class HybridPitchCalibrator:
             )
         self._reanchored_since_prev = True
         return reanchored
+
+    def _rebase_far_anchor(
+        self, frame: np.ndarray, raw_detections: Optional[List[Dict]], motion: np.ndarray
+    ) -> np.ndarray:
+        """Kamera çapadan çok döndüyse çapayı mevcut kareye taşır; piksel->metre tablosu aynı kalır."""
+        center = np.array([[0.5 * frame.shape[1], 0.5 * frame.shape[0]]])
+        shift = float(np.linalg.norm(self._project(motion, center) - center))
+        if shift <= self.pan_rebase_ratio * frame.shape[1]:
+            return motion
+        e_flow = self._effective_flow(motion)
+        if e_flow is None or not self.transformer.set_homography(e_flow):
+            return motion
+        self.stats["pan_rebase"] = self.stats.get("pan_rebase", 0) + 1
+        return self._reanchor(frame, raw_detections, motion, keep_bank=True)
 
     # ----------------------------------------------------------------
     # Ölçüm uzlaşısı
@@ -1782,6 +1797,9 @@ class HybridPitchCalibrator:
 
         if self.profile == "fixed":
             return self._process_fixed(frame_idx, frame, raw_detections, motion_matrix)
+
+        if self.pan_rebase_ratio > 0.0 and not self._blend_active():
+            motion_matrix = self._rebase_far_anchor(frame, raw_detections, motion_matrix)
 
         # Durum 2 (broadcast): periyodik keypoint yenileme + kademeli karar
         periodic_due = (
