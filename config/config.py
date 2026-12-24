@@ -381,6 +381,20 @@ TEAM_CLASSIFIER_SPLIT_LOST_FRAMES = 10    # iz bu kadar kare gerçek kutusuz kal
 # Küçük takımın oyuncu-kare payı bunun altındaysa "takımlar ayrılamadı" uyarısı verilir.
 # 24 maçta canlı modelin payı 4 bozuk maçta 0.09-0.21, diğer 20 maçta en az 0.31. Karışık ama dengeli kümeyi yakalamaz.
 TEAM_CLASSIFIER_MIN_TEAM_SHARE = 0.25
+# True: video sonunda, forması iki takıma da uymayan ve bir kalenin önünde en geride duran iz (kaleci) o kaleyi
+# savunan takıma yazılır (yalnız TEAM_CLASSIFIER_FINAL_RECLUSTER açıkken). Dedektör TV görüntüsünde kaleci sınıfını
+# neredeyse hiç vermiyor; kaleci saha oyuncusu gibi renge göre yazılıyor. Varsayılan KAPALI: eşikler üç görülmüş
+# klipte seçildi (yalnız birinde yanlış kaleci vardı), görülmemiş maçta sınanmadı.
+TEAM_CLASSIFIER_GK_BY_POSITION = False
+TEAM_CLASSIFIER_GK_POS_STRIDE = 5         # kaç karede bir konum not edilir
+TEAM_CLASSIFIER_GK_MIN_PLAYERS = 6        # sahada en az bu kadar oyuncu yoksa kareye bakılmaz
+TEAM_CLASSIFIER_GK_MIN_SAMPLES = 5        # izin en az kaç konum örneği olmalı
+TEAM_CLASSIFIER_GK_MAX_DEPTH_M = 20.0     # kaleci: kale çizgisine ve kale ortasına en çok bu kadar uzak
+TEAM_CLASSIFIER_GK_SIDE_WINDOW = 1500     # savunan takım, izin bu kadar kare öncesi ve sonrasıyla bulunur
+TEAM_CLASSIFIER_GK_SIDE_MARGIN = 0.15     # o karelerin en az %65'i aynı takımı göstermeli
+# Forma, yakın takım merkezine en az bu kadar uzak olmalı (ton birimi ve iki takım arası farkın oranı)
+TEAM_CLASSIFIER_GK_MIN_KIT_DISTANCE = 15.0
+TEAM_CLASSIFIER_GK_MIN_KIT_RATIO = 0.7
 
 # K-Means'i "fit" etmeden (eğitmeden) önce en az kaç FARKLI oyuncunun (track_id)
 # forma rengi örneği toplanmalı? Çok erken fit edersek (örn. sadece 2-3 oyuncu
