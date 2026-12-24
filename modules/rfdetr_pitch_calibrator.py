@@ -425,6 +425,18 @@ class RFDETRPitchCalibrator:
             return None
         return self._predictions[best_key]
 
+    def _was_sampled(self, frame_idx: int) -> bool:
+        """
+        Saha modeli bu karede (ya da izin verilen kare farkı içinde) çalıştırıldı mı? Nokta bulunamayan
+        örnek kare JSON'a yazılmadığından adım bilgisine bakılır; adım bilinmiyorsa çalıştı sayılır.
+        """
+        try:
+            step = max(1, int(self.metadata.get("step") or 1))
+        except (TypeError, ValueError):
+            step = 1
+        offset = int(frame_idx) * self.frame_step % step
+        return min(offset, step - offset) <= self.max_frame_gap
+
     # ----------------------------------------------------------------
     def extract_valid_keypoints(
         self,
@@ -718,6 +730,7 @@ class RFDETRPitchCalibrator:
 
         kps = self.lookup_keypoints(idx)
         if kps is None:
-            return CalibrationResult(success=False, reason="no_keypoints_for_frame")
+            reason = "no_keypoints_for_frame" if self._was_sampled(idx) else "frame_not_sampled"
+            return CalibrationResult(success=False, reason=reason)
 
         return self.estimate_homography_from_19_keypoints(kps, frame.shape, frame=frame)

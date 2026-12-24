@@ -7,6 +7,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 import main as main_module
@@ -190,3 +191,50 @@ def test_start_ui_passes_source_to_analysis_env(monkeypatch, argv, expected):
     monkeypatch.setattr(start_ui, "_wait_ready", lambda port: False)
     assert start_ui.main(["--no-browser", *argv]) == 0
     assert os.environ.get("FOOTBALL_PITCH_KEYPOINT_SOURCE") == expected
+
+
+def _hybrid_stats(tmp_path, frames, meta, idxs, **cal_kwargs):
+    """Verilen karelerde kalibrasyon dener; nokta JSON'ında yalnız `frames` kareleri vardır."""
+    from modules.perspective_transformer import PerspectiveTransformer
+    from modules.pitch_calibrator import HybridPitchCalibrator
+    from modules.rfdetr_pitch_calibrator import RFDETRPitchCalibrator
+
+    path = tmp_path / "kp.json"
+    path.write_text(json.dumps({**meta, "frames": {str(i): KPS for i in frames}}), encoding="utf-8")
+    cal = RFDETRPitchCalibrator(json_path=path, line_refine=False, **cal_kwargs)
+    hybrid = HybridPitchCalibrator(cal, PerspectiveTransformer(source_points={}, quiet=True), SimpleNamespace())
+    for i in idxs:
+        cal.set_frame_index(i)
+        hybrid._calibrate(np.zeros((1080, 1920, 3), dtype=np.uint8))
+    return hybrid.stats
+
+
+def test_success_rate_ignores_only_frames_where_model_never_ran(tmp_path):
+    # Adım 5: 0 ve 10'da nokta var, 5'te arandı ama bulunamadı, kalan 9 karede hiç aranmadı
+    stats = _hybrid_stats(tmp_path, [0, 10], {"step": 5}, range(12))
+    assert (stats["model_calls"], stats["model_unsampled"], stats["model_success"]) == (12, 9, 0)
+
+    s = runner.PitchModelRun().summary({**stats, "model_success": 1})
+    assert (s["calibration_calls"], s["calibration_unsampled"], s["calibration_success_pct"]) == (3, 9, 33.3)
+
+
+def test_unsampled_check_uses_frame_step_and_frame_gap(tmp_path):
+    # Analiz 3 karede bir çalışıyor: analiz karesi i, videonun 3*i. karesi
+    stats = _hybrid_stats(tmp_path, [0], {"step": 6}, range(5), frame_step=3)
+    assert stats["model_unsampled"] == 2
+    # En çok 1 kare uzaktaki nokta kullanılabiliyorsa 4, 5, 6 numaralı kareler aranmış sayılır
+    stats = _hybrid_stats(tmp_path, [0], {"step": 5}, range(2, 7), max_frame_gap=1)
+    assert stats["model_unsampled"] == 2
+
+
+def test_missing_points_count_as_failure_when_step_is_unknown(tmp_path):
+    assert _hybrid_stats(tmp_path, [0], {}, range(4))["model_unsampled"] == 0
+
+
+def test_print_summary_names_weights_file_and_unsampled_frames(capsys):
+    run = runner.PitchModelRun(weights_path=os.path.join("models", "saha_v12.pth"))
+    run.print_summary({"model_calls": 65, "model_success": 5, "model_unsampled": 57})
+    out = capsys.readouterr().out
+    assert "RF-DETR (saha_v12)" in out and "%62.5 (5/8)" in out and "57 karedeki" in out
+    runner.PitchModelRun().print_summary({"model_calls": 4, "model_unsampled": 4})
+    assert "ölçülemedi" in capsys.readouterr().out

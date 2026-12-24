@@ -1037,6 +1037,7 @@ class HybridPitchCalibrator:
         self.stats: Dict[str, int] = {
             "model_calls": 0,
             "model_success": 0,
+            "model_unsampled": 0,  # denemelerin kaçı saha noktası hiç aranmamış karedeydi
             "agree_no_change": 0,
             "soft_blend": 0,
             "pending": 0,
@@ -1290,6 +1291,8 @@ class HybridPitchCalibrator:
         self.frame_info["reproj_error_m"] = getattr(res, "reproj_error_m", None)
         if getattr(res, "success", False) and getattr(res, "homography_matrix", None) is not None:
             self.stats["model_success"] += 1
+        elif getattr(res, "reason", "") == "frame_not_sampled":
+            self.stats["model_unsampled"] += 1
         return res
 
     def _apply_immediate_lock(
