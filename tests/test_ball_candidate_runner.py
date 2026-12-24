@@ -1,8 +1,10 @@
 """`BALL_PATH_RFDETR_ENABLED`: top adaylarının ayrı ortamda üretilmesi (alt süreç taklidiyle)."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import cv2
@@ -120,8 +122,14 @@ def test_disabled_does_nothing(env, capsys, monkeypatch):
     assert env.calls == [] and capsys.readouterr().out == ""
 
 
-def test_default_is_on():
-    assert config.BALL_PATH_RFDETR_ENABLED is True
+@pytest.mark.parametrize("value, expected", [(None, "True"), ("0", "False")])
+def test_default_is_on_and_env_turns_it_off(value, expected):
+    child_env = {k: v for k, v in os.environ.items() if k != "FOOTBALL_BALL_PATH_RFDETR"}
+    if value is not None:
+        child_env["FOOTBALL_BALL_PATH_RFDETR"] = value
+    out = subprocess.run([sys.executable, "-c", "from config import config; print(config.BALL_PATH_RFDETR_ENABLED)"],
+                         cwd=Path(main_module.__file__).parent, env=child_env, capture_output=True, text=True)
+    assert out.stdout.strip() == expected, out.stderr
 
 
 def test_timeout_stops_and_falls_back(env, capsys, monkeypatch):

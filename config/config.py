@@ -275,7 +275,8 @@ BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
 # VARSAYILAN AÇIK: 2026-12-24 pas sınavı (görülmemiş 2 maç, 23 pas; pas başlangıcı ve havadaki top ayarlarıyla birlikte):
 # doğru/söylenen pas 2/6 -> 8/16, F1 0,14 -> 0,41; yanlış top kaybı 1 -> 2. Bedeli 90 dk maçta yaklaşık 1,5 saat ek süre.
 # Ağırlık ya da RF-DETR ortamı yoksa uyarıyla yalnız YOLO adaylarına dönülür.
-BALL_PATH_RFDETR_ENABLED = True
+# Ortamdan kapatmak için: FOOTBALL_BALL_PATH_RFDETR=0
+BALL_PATH_RFDETR_ENABLED = os.environ.get("FOOTBALL_BALL_PATH_RFDETR") != "0"
 RFDETR_BALL_MODEL_PATH = (
     os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_PATH") or os.path.join(MODELS_DIR, "football_ball_rfdetr_small.pth")
 )
