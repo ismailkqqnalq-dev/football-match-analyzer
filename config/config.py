@@ -109,7 +109,7 @@ PITCH_KEYPOINT_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_pose.pt")
 PITCH_KEYPOINT_MODEL_DOWNLOAD_URL = ""  # Opsiyonel ağırlık indirme adresi
 # RF-DETR 19-nokta (yarı saha) saha kalibrasyon modeli (ayrı venv-tv ortamında çıkarım)
 RFDETR_PITCH_MODEL_PATH = os.environ.get("FOOTBALL_RFDETR_PITCH_MODEL_PATH") or ""
-RFDETR_PITCH_LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_rfdetr_v7.pth")  # "rfdetr" kaynağının ağırlığı (yalnız models/ içinden)
+RFDETR_PITCH_LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "football_pitch_rfdetr_v9.pth")  # "rfdetr" kaynağının ağırlığı (yalnız models/ içinden)
 RFDETR_PYTHON_PATH = os.environ.get("FOOTBALL_RFDETR_PYTHON") or r"C:\football_data\venvs\rfdetr\Scripts\python.exe"
 # RF-DETR ön geçişlerinin (saha, top) zaman sınırı: taban + çarpan x video süresi; aşılırsa eski modele dönülür
 RFDETR_TIMEOUT_BASE_SEC = 600.0

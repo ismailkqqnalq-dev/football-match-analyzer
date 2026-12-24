@@ -233,7 +233,7 @@ Roboflow API anahtarı yalnızca ortam değişkeniyle verilir, hiçbir dosyaya y
 
 ### RF-DETR (19 nokta, yarı saha) ile otomatik saha kalibrasyonu
 YOLO-Pose yerine RF-DETR Keypoint Preview (19 nokta, yarı saha şablonu) modeliyle otomatik saha
-kalibrasyonu tek komutla çalışır (ağırlık `models/football_pitch_rfdetr_v7.pth` olarak konur, RF-DETR
+kalibrasyonu tek komutla çalışır (ağırlık `models/football_pitch_rfdetr_v9.pth` olarak konur, RF-DETR
 ortamının Python'u `FOOTBALL_RFDETR_PYTHON` ile verilir). Varsayılan kaynak `auto`'dur: ağırlık ve ortam
 varsa RF-DETR kendiliğinden seçilir, yoksa tek satır uyarıyla eski `yolo_pose` modeli kullanılır. Seçimi elle yapmak için:
 ```powershell

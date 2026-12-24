@@ -48,7 +48,7 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=0, help="Port (varsayılan: boş bir port).")
     parser.add_argument(
         "--pitch-keypoint-source", choices=["yolo_pose", "rfdetr"], default=None,
-        help="Saha modeli: 'yolo_pose' (eski) veya 'rfdetr' (v7); verilmezse config ayarı geçerlidir.",
+        help="Saha modeli: 'yolo_pose' (eski) veya 'rfdetr'; verilmezse config ayarı geçerlidir.",
     )
     args = parser.parse_args(argv)
 

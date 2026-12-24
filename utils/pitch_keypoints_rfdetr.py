@@ -126,6 +126,16 @@ def resolve_device(requested: Optional[str]) -> str:
     return req
 
 
+def checkpoint_resolution(weights_path: Union[str, os.PathLike]) -> Optional[int]:
+    """Ağırlığın eğitildiği giriş boyutu (v7: 576, v9: 768); dosyada yazmıyorsa None."""
+    import torch
+
+    checkpoint = torch.load(str(weights_path), map_location="cpu", weights_only=True)
+    model_config = checkpoint.get("model_config") if isinstance(checkpoint, dict) else None
+    resolution = model_config.get("resolution") if isinstance(model_config, dict) else None
+    return int(resolution) if resolution else None
+
+
 def load_rfdetr_keypoint_model(
     weights_path: Union[str, os.PathLike],
     device: str = "cpu",
@@ -135,11 +145,15 @@ def load_rfdetr_keypoint_model(
     """RF-DETR Keypoint Preview modelini yükler (`venv-tv` / `rfdetr` ortamı)."""
     from rfdetr import RFDETRKeypointPreview
 
+    # Boyut verilmezse kütüphane kendi varsayılanını kullanır; 768'lik ağırlık yanlış boyutta çalışırdı
+    resolution = checkpoint_resolution(weights_path)
+    size = {"resolution": resolution} if resolution else {}
     return RFDETRKeypointPreview(
         pretrain_weights=str(weights_path),
         num_keypoints_per_class=[int(num_keypoints)],
         num_classes=int(num_classes),
         device=device,
+        **size,
     )
 
 
