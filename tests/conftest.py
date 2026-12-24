@@ -18,6 +18,8 @@ if str(_REPO_ROOT) not in sys.path:
 # Varsayılan "auto", makinede RF-DETR kuruluysa her main.py testinde onu çalıştırırdı; testler makineden bağımsız
 # kalsın. "auto" davranışı test_pitch_keypoint_runner.py içinde sınanır.
 os.environ["FOOTBALL_PITCH_KEYPOINT_SOURCE"] = "yolo_pose"
+# Aynı nedenle RF-DETR top modeli de kapalı; varsayılanı test_ball_candidate_runner.py sınar.
+os.environ["FOOTBALL_BALL_PATH_RFDETR"] = "0"
 
 from config import config  # noqa: E402
 

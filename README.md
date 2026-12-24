@@ -267,9 +267,11 @@ kopyalanmaz (`--weights` veya `FOOTBALL_RFDETR_PITCH_MODEL_PATH` ile verilir, is
    kullanılabilir.
 
 ### RF-DETR (v4b) top adayları
-`config.BALL_PATH_RFDETR_ENABLED = True` yapılınca `main.py`, analizden önce RF-DETR ortamının Python'uyla
+`main.py`, analizden önce RF-DETR ortamının Python'uyla
 (`FOOTBALL_RFDETR_PYTHON`) top adaylarını üretir; ağırlık `models/football_ball_rfdetr_small.pth` olarak konur.
-Varsayılan kapalıdır. RF-DETR çalışamazsa uyarı verilip eski top yoluyla devam edilir; kullanılan model
+Varsayılan açıktır ve 90 dakikalık maça yaklaşık 1,5 saat ekler; kapatmak için
+`$env:FOOTBALL_BALL_PATH_RFDETR = "0"`.
+Ağırlık yoksa ya da RF-DETR çalışamazsa uyarı verilip eski top yoluyla devam edilir; kullanılan model
 `ball_path_summary.json` içinde (`ball_model`) yazar.
 
 ## TV Yayını Sahne Kesmesi ve Uzun Çekim Kayma (Drift) Dayanıklılığı (Adım 5)

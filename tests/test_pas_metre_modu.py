@@ -1,7 +1,7 @@
 """
 Metre modu ve pas başlangıcı testleri:
 - Birkaç metreli satır bütün maçı metre moduna çevirmez (en az oran şartı)
-- PASS_START_FROM_BALL_DEPARTURE: pas, top oyuncunun yanından ayrıldığında başlar (varsayılan kapalı)
+- PASS_START_FROM_BALL_DEPARTURE: pas, top oyuncunun yanından ayrıldığında başlar (varsayılan açık)
 """
 
 import os
@@ -82,8 +82,8 @@ def test_no_ball_rows_keeps_player_only_metres(cls):
 
 
 # ---------------------------------------------------------------- pasın başlangıç anı
-def test_departure_rule_is_off_by_default():
-    assert config.PASS_START_FROM_BALL_DEPARTURE is False
+def test_departure_rule_is_on_by_default():
+    assert config.PASS_START_FROM_BALL_DEPARTURE is True
 
 
 def test_resting_ball_pass_starts_when_ball_leaves(monkeypatch):
