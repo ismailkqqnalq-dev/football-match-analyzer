@@ -68,6 +68,46 @@ def test_saha_disi_cezalanir_ama_sureklilikli_aday_elenmez():
     assert len(select_ball_path(air, FPS, params=P)) >= 38
 
 
+def _havadaki_top():
+    """Görüntüde kare başına 12 px giden top; 10-39. karelerde yere izdüşümü saha dışına savruluyor."""
+    rows = []
+    for f in range(50):
+        r = _c(f, 30 + 0.8 * f, 30, conf=0.7)
+        if 10 <= f < 40:
+            r["pitch_y"] = 30 - 12.0 * min(f - 9, 40 - f)
+        rows.append(r)
+    return rows
+
+
+def test_havadaki_top_yalniz_ayar_acikken_secilir():
+    cands = _frame(_havadaki_top())
+    kapali = select_ball_path(cands, FPS, params=P)
+    acik = select_ball_path(cands, FPS, params=BallPathParams(air_ball=True))
+    assert kapali["frame_idx"].between(14, 35).sum() == 0
+    assert len(acik) == 50
+
+
+def test_havadaki_top_ayari_yerdeki_nesneleri_isaretlemez():
+    on = BallPathParams(air_ball=True)
+    # yan sahada yavaş yuvarlanan top, duran bayrak, 20 m/sn yerden pas: izdüşüm hızı topun sınırı içinde
+    rows = [_c(f, 132 + 0.1 * f, 10, conf=0.7) for f in range(40)]
+    rows += [_c(f, -8, 78, conf=0.75) for f in range(40)]
+    rows += [_c(f, 20 + 0.8 * f, 40, conf=0.5) for f in range(40)]
+    cands = _frame(rows)
+    assert not bp.airborne_mask(cands, FPS, on).any()
+    pd.testing.assert_frame_equal(
+        select_ball_path(cands, FPS, params=on).drop(columns="airborne"), select_ball_path(cands, FPS, params=P))
+    # havadaki topun kendisi işaretlenir; kalibrasyon kırılmasını aşan sıçrama ve düşük güvenli komşu kanıt değildir
+    assert bp.airborne_mask(_frame(_havadaki_top()), FPS, on)[10:40].all()
+    jump = [_c(f, 30, 30, conf=0.7) for f in range(20)]
+    for r in jump[10:]:
+        r["pitch_x"] = 90.0
+    assert bp.airborne_mask(_frame(jump), FPS, on).any()
+    assert not bp.airborne_mask(_frame(jump), FPS, on, break_frames=[10]).any()
+    weak = _frame(_havadaki_top()).assign(conf=0.1)
+    assert not bp.airborne_mask(weak, FPS, on).any()
+
+
 def test_duran_nesne_yuksek_guvenli_olsa_da_secilmez():
     # saha üzerinde 8 sn boyunca aynı yerde duran yüksek güvenli aday (penaltı noktası) + yavaş ilerleyen gerçek top
     rows = []
