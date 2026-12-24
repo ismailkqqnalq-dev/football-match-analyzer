@@ -272,7 +272,10 @@ BALL_PATH_HI_IMGSZ = 1600      # top için ikinci (yüksek çözünürlüklü) g
 BALL_PATH_HI_STRIDE = 2        # ikinci geçiş her N karede bir
 # Ek aday kaynağı: karolu RF-DETR Small top modeli (v4b). YOLO adaylarına eklenir, yerlerine geçmez; ikinci geçişle
 # aynı karelerde (HI_STRIDE) koşar. Analizden önce RFDETR_PYTHON_PATH ortamında üretilir; ağırlık yalnız models/ içinden kabul edilir.
-BALL_PATH_RFDETR_ENABLED = False
+# VARSAYILAN AÇIK: 2026-12-24 pas sınavı (görülmemiş 2 maç, 23 pas; pas başlangıcı ve havadaki top ayarlarıyla birlikte):
+# doğru/söylenen pas 2/6 -> 8/16, F1 0,14 -> 0,41; yanlış top kaybı 1 -> 2. Bedeli 90 dk maçta yaklaşık 1,5 saat ek süre.
+# Ağırlık ya da RF-DETR ortamı yoksa uyarıyla yalnız YOLO adaylarına dönülür.
+BALL_PATH_RFDETR_ENABLED = True
 RFDETR_BALL_MODEL_PATH = (
     os.environ.get("FOOTBALL_RFDETR_BALL_MODEL_PATH") or os.path.join(MODELS_DIR, "football_ball_rfdetr_small.pth")
 )
@@ -281,7 +284,8 @@ BALL_PATH_RFDETR_GAMMA = 2.0   # güven üssü: RF-DETR güvenini YOLO ölçeği
 # Yol ağırlıkları (BallPathParams alanlarının BALL_PATH_<AD> karşılıkları; yoksa dataclass varsayılanı geçerli)
 # Havadaki top: yere izdüşümü saha dışına/uzağa savrulan ama görüntüde düzgün giden top elenmesin (modules/ball_path.py airborne_mask).
 # 2026-12-24, görülmüş 3 klip: mac4 +87, mac5 +58 yeni seçim (gözle bakılan 68/68 gerçek top), mac3 aynı; pas ve kayıp sayıları değişmedi.
-BALL_PATH_AIR_BALL = False
+# VARSAYILAN AÇIK: pas sınavında (görülmemiş 2 maç) pas ve kayıp sayılarını değiştirmedi, bozmadı.
+BALL_PATH_AIR_BALL = True
 
 # ------------------------------------------------------------------
 # TAKIM SINIFLANDIRMA (K-MEANS) AYARLARI
@@ -845,8 +849,8 @@ PASS_MIN_BALL_MOVE_M = 2.0
 PASS_MIN_BALL_MOVE_PX = 35.0
 # Pasın başlangıcı: kapalıyken pasör-top yakınlığının son görüldüğü kare. Açıkken topun oradan
 # gerçekten ayrıldığı an (uçuş hızından geriye hesap). Duran top pas değildir: pasörün kutusu
-# kaybolsa da top yerinde duruyorsa pas henüz başlamamıştır. VARSAYILAN KAPALI (az etiketle ölçüldü).
-PASS_START_FROM_BALL_DEPARTURE = False
+# kaybolsa da top yerinde duruyorsa pas henüz başlamamıştır. VARSAYILAN AÇIK (pas sınavı: BALL_PATH_RFDETR_ENABLED yanında).
+PASS_START_FROM_BALL_DEPARTURE = True
 # Tek dokunuş (yön kırılması) kuralı: top bir oyuncunun yakınında yön değiştirirse, 5 karelik
 # sahiplik yumuşatmasını beklemeden o oyuncuya "dokunuş" yazılır ve A->B->C pas zincirine girer.
 # VARSAYILAN AÇIK: 10 dk'lık maçta 32 aday insan etiketiyle ölçüldü; direction_break adaylarının 9/10'u gerçek pas

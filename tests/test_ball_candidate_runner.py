@@ -120,8 +120,8 @@ def test_disabled_does_nothing(env, capsys, monkeypatch):
     assert env.calls == [] and capsys.readouterr().out == ""
 
 
-def test_default_is_off():
-    assert config.BALL_PATH_RFDETR_ENABLED is False
+def test_default_is_on():
+    assert config.BALL_PATH_RFDETR_ENABLED is True
 
 
 def test_timeout_stops_and_falls_back(env, capsys, monkeypatch):
