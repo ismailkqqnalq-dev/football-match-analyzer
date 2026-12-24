@@ -43,6 +43,7 @@ class _FrameDetections(list):
     """
 
     ball_candidates: List[Dict] = []
+    low_conf_humans: List[Dict] = []  # yalnız mevcut izleri sürdürmek için (config.TRACKER_LOW_CONF_RESCUE_THRESH)
 
 
 class ObjectDetector:
@@ -54,6 +55,8 @@ class ObjectDetector:
         detections = detector.detect_frame(frame)
         # detections -> [{"bbox": [...], "class_name": "person", "confidence": 0.87}, ...]
     """
+
+    _low_human_conf: Optional[float] = None  # None = zayıf insan kutuları toplanmaz
 
     def __init__(
         self,
@@ -139,6 +142,8 @@ class ObjectDetector:
         self.wants_ball_hires = False
         self.rfdetr_ball_boxes: Optional[Dict[int, np.ndarray]] = None  # modules/ball_candidate_runner.py doldurur
 
+        self._low_human_conf = config.TRACKER_LOW_CONF_RESCUE_THRESH
+
         raw_targets = target_class_ids if target_class_ids is not None else config.TARGET_CLASS_IDS
         self.target_class_ids = {int(k): str(v) for k, v in raw_targets.items()}
         self._validate_model_names()
@@ -161,9 +166,7 @@ class ObjectDetector:
     @property
     def _predict_conf(self) -> float:
         """Modele verilen eşik: aday toplama açıksa düşük (oyuncular sonradan eski eşikle süzülür)."""
-        if self._ball_cand_conf is None:
-            return self.confidence_threshold
-        return min(self.confidence_threshold, self._ball_cand_conf)
+        return min(c for c in (self.confidence_threshold, self._ball_cand_conf, self._low_human_conf) if c is not None)
 
     def _ball_class_ids(self) -> List[int]:
         return [i for i, n in self.target_class_ids.items() if n == config.BALL_CLASS_NAME]
@@ -183,6 +186,17 @@ class ObjectDetector:
             if len(kept) >= max_n:
                 break
         return kept
+
+    def _drop_duplicate_humans(self, low: List[Dict], normal: List[Dict]) -> List[Dict]:
+        """NMS sınıf içinde çalışır; aynı kişinin başka sınıftan zayıf kopyası, komşu izin üstüne yapışmasın."""
+        kept = [d["bbox"] for d in normal if d["class_name"] in config.HUMAN_CLASS_NAMES]
+        out: List[Dict] = []
+        for d in sorted(low, key=lambda d: -d["confidence"]):
+            if kept and float(box_iou(torch.tensor([d["bbox"]]), torch.tensor(kept)).max()) > self.iou_threshold:
+                continue
+            kept.append(d["bbox"])
+            out.append(d)
+        return out
 
     def add_hires_ball_candidates(self, frame_indices: List[int], frames: List[np.ndarray], detections: List[List[Dict]]) -> None:
         """`hi_stride`'a denk gelen karelerde top için yüksek çözünürlüklü ikinci geçiş yapıp adaylara ekler."""
@@ -277,7 +291,7 @@ class ObjectDetector:
 
         Aday toplama açıksa (split_balls) eşik altındaki toplar listeye girmez, `ball_candidates`a gider.
         """
-        split = split_balls and self._ball_cand_conf is not None
+        split = split_balls and (self._ball_cand_conf is not None or self._low_human_conf is not None)
         empty = _FrameDetections() if split else []
         if result is None or getattr(result, "boxes", None) is None:
             return empty
@@ -311,6 +325,7 @@ class ObjectDetector:
             )
 
             cands_list: List[Dict] = []
+            low_humans: List[Dict] = []
             for i in range(len(cls_arr)):
                 class_id = int(cls_arr[i])
                 if class_id not in self.target_class_ids:
@@ -332,10 +347,15 @@ class ObjectDetector:
                     if confidence < self.confidence_threshold:
                         continue
                 elif confidence < self.confidence_threshold and split:
+                    if self._low_human_conf is not None and confidence >= self._low_human_conf:
+                        low_humans.append(det)
                     continue
                 detections.append(det)
             if split:
-                detections.ball_candidates = self._merge_ball_candidates(cands_list, self._ball_cand_max)
+                if self._ball_cand_conf is not None:
+                    detections.ball_candidates = self._merge_ball_candidates(cands_list, self._ball_cand_max)
+                if low_humans:
+                    detections.low_conf_humans = self._drop_duplicate_humans(low_humans, detections)
             return detections
 
         # Test mock'ları (list[FakeBox]) için uyumluluk yolu
@@ -490,6 +510,7 @@ class RFDETRPlayerDetector(ObjectDetector):
             ) from exc
 
         super().__init__(**yolo_kwargs)
+        self._low_human_conf = None  # insan kutuları RF-DETR'den; YOLO'nun zayıf kutuları karışmasın
         self.player_model_path = str(weights)
         self.player_confidence = float(
             config.RFDETR_PLAYER_CONFIDENCE if player_confidence is None else player_confidence

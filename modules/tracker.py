@@ -36,7 +36,7 @@ Top (ball) NEDEN AYRI YÖNETİLİYOR?
 import os
 import sys
 from dataclasses import dataclass
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -203,6 +203,7 @@ class _ByteTrackEngine:
         self.high_conf_thresh = float(high_conf_thresh)
         self.low_conf_thresh = float(low_conf_thresh)
         self.new_track_thresh = float(new_track_thresh)
+        self.rescue_min_iou = float(config.TRACKER_LOW_CONF_RESCUE_MIN_IOU)
         self.freeze_lost_size = bool(getattr(config, "TRACKER_FREEZE_LOST_BOX_SIZE", False))
 
         self._kf = _KalmanBoxFilter()
@@ -241,7 +242,9 @@ class _ByteTrackEngine:
         track_indices: List[int],
         det_indices: List[int],
         det_boxes: np.ndarray,
+        max_iou_distance: Optional[float] = None,
     ) -> Tuple[List[Tuple[int, int]], List[int], List[int]]:
+        max_dist = self.max_iou_distance if max_iou_distance is None else max_iou_distance
         if not track_indices or not det_indices:
             return [], list(track_indices), list(det_indices)
 
@@ -252,7 +255,7 @@ class _ByteTrackEngine:
         d_boxes = det_boxes[det_indices]
         iou = _compute_iou_matrix(t_boxes, d_boxes)
         raw_cost = 1.0 - iou
-        gated_cost = np.where(raw_cost <= self.max_iou_distance, raw_cost, 1e5)
+        gated_cost = np.where(raw_cost <= max_dist, raw_cost, 1e5)
 
         row_ind, col_ind = linear_sum_assignment(gated_cost)
 
@@ -260,7 +263,7 @@ class _ByteTrackEngine:
         matched_t = set()
         matched_d = set()
         for r, c in zip(row_ind.tolist(), col_ind.tolist()):
-            if raw_cost[r, c] <= self.max_iou_distance:
+            if raw_cost[r, c] <= max_dist:
                 ti = track_indices[r]
                 di = det_indices[c]
                 matches.append((ti, di))
@@ -271,7 +274,7 @@ class _ByteTrackEngine:
         unmatched_dets = [di for di in det_indices if di not in matched_d]
         return matches, unmatched_tracks, unmatched_dets
 
-    def update(self, person_detections: List[Dict]) -> List[Dict]:
+    def update(self, person_detections: List[Dict], rescue_detections: Sequence[Dict] = ()) -> List[Dict]:
         # 1) Tüm mevcut track'leri 1 adım ileri tahmin et
         for t in self.tracks:
             if self.freeze_lost_size and t.time_since_update > 0:
@@ -302,6 +305,12 @@ class _ByteTrackEngine:
             elif conf_val >= self.low_conf_thresh:
                 low_indices.append(idx)
 
+        rescue_indices: List[int] = []
+        for det in rescue_detections:
+            rescue_indices.append(len(valid_dets))
+            valid_dets.append({**det, "class_inferred": True})  # zayıf kutu izin sınıfını değiştirmesin
+            valid_boxes.append(list(map(float, det["bbox"])))
+
         det_boxes_arr = (
             np.asarray(valid_boxes, dtype=np.float64)
             if valid_boxes
@@ -316,15 +325,19 @@ class _ByteTrackEngine:
             confirmed_indices, high_indices, det_boxes_arr
         )
         # Aşama 2: Kalan onaylı track'ler <-> düşük güvenli tespitler (kapanma toparlama)
-        matches_2, _, _ = self._associate(
+        matches_2, unm_conf_2, _ = self._associate(
             unm_conf_1, low_indices, det_boxes_arr
+        )
+        # Aşama 2b: Hâlâ kutusuz onaylı track'ler <-> tespit eşiği altındaki kutular (yalnız sürdürme)
+        matches_2b, _, _ = self._associate(
+            unm_conf_2, rescue_indices, det_boxes_arr, 1.0 - self.rescue_min_iou
         )
         # Aşama 3: Aday (unconfirmed) track'ler <-> kalan yüksek güvenli tespitler
         matches_3, _, unm_high_final = self._associate(
             unconfirmed_indices, unm_high_1, det_boxes_arr
         )
 
-        for ti, di in matches_1 + matches_2 + matches_3:
+        for ti, di in matches_1 + matches_2 + matches_2b + matches_3:
             t = self.tracks[ti]
             det = valid_dets[di]
             box = valid_boxes[di]
@@ -640,7 +653,7 @@ class PlayerTracker:
         person_detections = [d for d in detections if d["class_name"] in config.HUMAN_CLASS_NAMES]
 
         if self.tracker_type == "bytetrack":
-            return self._bt_engine.update(person_detections)
+            return self._bt_engine.update(person_detections, getattr(detections, "low_conf_humans", ()))
 
         # DeepSORT'un beklediği format: [([left, top, width, height], confidence, class_name), ...]
         # Bizim bbox formatımız [x1, y1, x2, y2] olduğu için width/height'a çeviriyoruz.

@@ -234,6 +234,12 @@ TRACKER_MAX_IOU_DISTANCE = 0.7
 TRACKER_HIGH_CONF_THRESH = 0.45
 TRACKER_LOW_CONF_THRESH = 0.05
 TRACKER_NEW_TRACK_CONF_THRESH = 0.30
+# Düşük güvenli insan kutuları (bu eşik ile DETECTION_CONFIDENCE_THRESHOLD arası) yalnız kutusuz kalan onaylı izleri
+# sürdürür: yeni iz açmaz, izin sınıfını değiştirmez, tespit listesine girmez. None = kapalı. Yalnız YOLO + ByteTrack.
+# 2026-12-24, görülmüş 3 klip, 0.10: gerçek kutu +%6..+%14, tahmin kutusu %14/9/18 -> %9/6/12; pas ve top kaybı iyileşmedi.
+TRACKER_LOW_CONF_RESCUE_THRESH = None
+# Kutunun izin beklenen yeriyle en az örtüşmesi (IoU)
+TRACKER_LOW_CONF_RESCUE_MIN_IOU = 0.5
 
 # Hayalet kutu ayarları (varsayılan AÇIK; üç maçta tahmin kutusu %34 -> %13, %23 -> %7, %44 -> %17). Oyuncu kaybolunca iz TRACKER_MAX_AGE kare daha tahminle
 # yaşar; bu kutular boş çimde sürüklenebilir. Son ikisi yalnız ByteTrack'te çalışır.
