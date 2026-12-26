@@ -227,6 +227,10 @@ class DataExporter:
         if abs(dx_m) > 1e-9 or abs(dy_m) > 1e-9:
             self._frame_blend_shifts[int(frame_idx)] = (float(dx_m), float(dy_m))
 
+    def clear_frame_blend_shifts(self) -> None:
+        """Saha konumları sonradan baştan yazıldıysa canlı akışın geçiş kaymaları artık geçerli değildir."""
+        self._frame_blend_shifts.clear()
+
     @staticmethod
     def _compile_blend_shifts(
         blend_shifts: Optional[Dict[int, Tuple[float, float]]],

@@ -309,7 +309,9 @@ def main():
     ball_collector = None
     recluster_on = bool(config.TEAM_CLASSIFIER_FINAL_RECLUSTER)
     # Top yolu ve son takımlar maç bitince belli olduğu için video, ondan sonra tek geçişte yazılır (modules/deferred_video.py)
-    defer_video = bool(output_video_path and (ball_path_on or (recluster_on and (enable_csv or enable_sql))))
+    # Sabit kamera: saha konumu maç bitince baştan hesaplanır (modules/ptz_pitch.py)
+    ptz_on = bool(config.PITCH_FIXED_CAMERA_ENABLED and (enable_csv or enable_sql))
+    defer_video = bool(output_video_path and (ball_path_on or ptz_on or (recluster_on and (enable_csv or enable_sql))))
     annot_spool = None
 
     vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}
@@ -469,9 +471,23 @@ def main():
             csv_out_path = exporter.export_to_csv() if enable_csv else None
             sql_out_path = exporter.export_to_sql() if enable_sql else None
             if ball_collector is not None and (csv_out_path or sql_out_path):
+                ball_collector.save(export_dir)
+            ptz = None
+            if ptz_on:  # aday kaydından sonra, top yolu seçiminden önce: sonraki adımlar yeni konumu okur
+                from modules.ptz_pitch import apply_ptz_export_dir
+
+                if homography_log is not None:
+                    homography_log.close()
+                ptz = apply_ptz_export_dir(
+                    export_dir, getattr(args, "ptz_keypoints_json", None), fps=effective_fps,
+                    image_size=(vp.frame_width, vp.frame_height), frame_step=frame_step,
+                )
+                if ptz is not None:
+                    ptz.reposition(exporter.records)
+                    exporter.clear_frame_blend_shifts()
+            if ball_collector is not None and (csv_out_path or sql_out_path):
                 from modules.ball_path import apply_ball_path_export_dir
 
-                ball_collector.save(export_dir)
                 bp_sum = apply_ball_path_export_dir(export_dir)
                 if bp_sum:
                     print(
@@ -492,6 +508,8 @@ def main():
                     splits = team_classifier.track_splits if recluster_on else {}
                     spool = ((f, relabel_players(split_track_ids(d, splits, f), final_teams), n, m)
                              for f, d, n, m in annot_spool)
+                    if ptz is not None:  # minimap yeni konumu göstersin
+                        spool = ((f, ptz.reposition(d, f), n, m) for f, d, n, m in spool)
                     render_final_video(out_vp, spool, balls, transformer)
             stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
             if stitch_on and (csv_out_path or sql_out_path):
