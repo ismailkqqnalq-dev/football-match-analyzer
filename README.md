@@ -2,13 +2,41 @@
 
 [![Tests](https://github.com/ismailkqqnalq-dev/football-match-analyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/ismailkqqnalq-dev/football-match-analyzer/actions/workflows/tests.yml)
 
+Bir futbol maçı videosundan oyuncuları, hakemi ve topu bulur; pasları, top kayıplarını,
+takım dizilişini ve ısı haritalarını çıkarır. Tek geniş kamera klibinde saha
+konumu hedefi tuttu; yeni maçlarda pas sayımı, TV yayını ve top kaybı ise henüz zayıf.
+
+## Ne kadar iyi çalışıyor?
+
+| Ne ölçüldü | Sonuç | Nasıl ölçüldü |
+|---|---|---|
+| Saha konumu, geniş kamera | ortanca hata **0,28 m** (hedef < 0,5 m, geçti) | 10 dakikalık tek klip, 26 Kasım 2026, önceki saha modeli |
+| Saha konumu, TV yayını | ortanca hata **4,6 m** (hedef < 1 m, **geçmedi**) | 7,7 dakikalık tek klip, yalnız 5 etiketli kare, 26 Kasım 2026, önceki saha modeli |
+| Pas, daha önce görülmemiş maçlar | söylediği 16 pasın 8'i doğru, gerçek 23 pasın 8'i yakalandı (**F1 0,41**) | 2 maç, elle etiketli, 24 Aralık 2026 |
+| Pas, geliştirmede kullanılan klip | yaklaşık F1 **0,70-0,76** | aynı klibin iki bölümü, yapay zekâ etiketi, 22 Aralık 2026 |
+| Top kaybı, daha önce görülmemiş maçlar | gerçek 5 kaybın **hiçbiri bulunamadı**, 2 yanlış kayıp yazıldı | aynı 2 maç, 24 Aralık 2026 |
+| Pas, tribün çekimi (ayrı yöntem) | 43 pasın 31'i yakalandı, 14 yanlış alarm | tek klibin ayar için kullanılmayan son 5 dakikası, elle etiketli, 16 Aralık 2026 |
+| Top kaybı, geliştirmede kullanılan klip | F1 **0,44** | aynı klibin iki bölümü, yapay zekâ etiketi, 22 Aralık 2026 |
+
+F1, "dediklerinin kaçı doğru" ile "gerçeklerin kaçını yakaladı" sorularını tek sayıda birleştirir; 1 kusursuzdur.
+Yeni bir maçta beklenecek pas başarısı için görülmemiş maç satırına bakın. Örnekler az olduğu için bütün sayılar
+kaba göstergedir. Geliştirme klibindeki 22 Aralık sonuçları ile
+26 Kasım saha sonuçları bugünkü varsayılan modellerden öncedir; tabloda bugünkü sürümle yeniden ölçülmedi.
+
+**Bilinen sınırlar**
+- TV yayınında saha konumu güvenilir değil: yakın çekimlerde doğru saha konumu seyrek bulunuyor, bazen ceza sahası yanlış yere oturuyor.
+- Top kaybı sayılarına bugün güvenilmemeli.
+- 90 dakikalık maçın analizi uzun sürer; yalnız ek top modeli yaklaşık 1,5 saat ekler.
+
+## Teknik akış
 Video → futbola özel 4 sınıflı YOLO ile oyuncu/kaleci/hakem/top tespiti →
 kalıcı takip (DeepSORT / ByteTrack) → takım sınıflandırma → TV yayını sahne
 kesmesi ve tekrar dönüşü telafili saha (metre) koordinatları → görsel çıktı +
 90 dakikalık maç ölçeğinde akışlı (streaming) CSV/SQLite veri dışa aktarımı +
 taktik analiz ve makine öğrenmesi raporları.
 
-Ölçülen isabet, hedefler ve bilinen sınırlar için: [PROJE_DURUMU.md](PROJE_DURUMU.md).
+Ölçümlerin yöntemi ve 26 Kasım 2026 tarihli ayrıntılı durum: [PROJE_DURUMU.md](PROJE_DURUMU.md).
+Sonraki pas ölçümleri `config/config.py` içindeki ilgili ayarların yanında yazar.
 Elle doğrulama için test senaryoları: [TEST_SENARYOLARI.md](TEST_SENARYOLARI.md).
 
 ## Kurulum
@@ -22,7 +50,9 @@ YOLO11s modelini kullanır.
 
 ## Model ağırlıkları
 `.pt` ağırlık dosyaları boyut ve lisans/dağıtım hijyeni nedeniyle Git deposuna
-dahil edilmez. Yeni bir makinede modeli kurmak için iki yol vardır:
+dahil edilmez. **Şu an herkese açık bir indirme adresi yok** (`MODEL_DOWNLOAD_URL` boş);
+RF-DETR saha ve top ağırlıkları için de yok. Bu ağırlıklar olmadan yukarıdaki sonuçlar yeniden üretilemez.
+Yeni bir makinede modeli kurmak için iki yol vardır:
 
 1. **Hazır ağırlığı indirme (`utils/download_models.py`)**:
    ```powershell
@@ -116,6 +146,7 @@ python utils/export_pass_candidates.py --evaluate etiketli.csv
 ```
 
 ## Çalıştırma
+Repoda örnek video yoktur; `match_sample.mp4` yerine kendi videonuzun yolunu yazın.
 ```bash
 python main.py --input data/input_videos/match_sample.mp4 --output data/output_videos/match_sample_annotated.mp4
 ```
@@ -287,7 +318,7 @@ Bu yol tribünden ya da TV açısından çekilmiş videolar için. Analiz metrey
 - **Kamera düzeltmesi:** Kameranın dönmesinden gelen kayma, faz korelasyonuyla top yolundan çıkarılır.
 - **Pas anı:** Kamerası düzeltilmiş yolda yön kırılması ya da ani hızlanma, topun ayaktan çıktığı an sayılır.
 
-**Ölçüm:** Rochdale–Boston maçının (CC BY lisanslı tribün çekimi) 10 dakikasında, elle işaretlenmiş 95 pasa göre 69'u yakalandı, 24 yanlış alarm çıktı. Eski boru hattı aynı klipte 9/95 yakalıyordu. Sayılar yaklaşıktır.
+**Ölçüm:** Rochdale–Boston maçının (CC BY lisanslı tribün çekimi) 10 dakikasında, elle işaretlenmiş 95 pasa göre 69'u yakalandı, 24 yanlış alarm çıktı. İlk 5 dakika ayar için kullanıldı; yalnız son 5 dakikada sonuç 31/43 pas ve 14 yanlış alarm. Eski boru hattı aynı klipte 9/95 yakalıyordu. Sayılar yaklaşıktır.
 
 **Takım, karambol ve isabet (`--teams`, `modules/tv_team_passes.py`):**
 - Pas anının hemen öncesindeki karelerde COCO ön eğitimli RF-DETR (Apache-2.0) oyuncuları bulur.
@@ -348,3 +379,8 @@ Docker Compose ile başlatma:
   ```
 
 **Pull Request (PR) Kuralı:** Tüm PR'larda [.github/pull_request_template.md](.github/pull_request_template.md) şablonunun kullanılması ve benchmark (önce/sonra) tablosunun doldurulması zorunludur (yalnızca belge veya test içeren PR'larda gerekçe belirtilir).
+
+## Lisans
+Repoda henüz bir `LICENSE` dosyası yok; bu kod için şu an açık bir kullanım izni tanımlı değildir. Oyuncu tespiti ve
+yedek saha modeli Ultralytics YOLO (AGPL-3.0) kullandığı için kapalı kaynak ticari kullanım ayrıca Ultralytics
+lisansı ya da farklı bir model gerektirir; RF-DETR modelleri Apache-2.0 lisanslıdır. Bağımlılıklar ve eğitim verileri: [PROJE_DURUMU.md](PROJE_DURUMU.md#lisans-notu).
