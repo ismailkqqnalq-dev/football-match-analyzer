@@ -188,13 +188,16 @@ def _write_frame_range(
     start_frame: int,
     end_frame: int,
     banner_text: Optional[str] = None,
+    scene: Optional[Any] = None,
 ) -> int:
     cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
     written = 0
-    for _ in range(start_frame, end_frame + 1):
+    for frame_index in range(start_frame, end_frame + 1):
         ok, frame = cap.read()
         if not ok or frame is None:
             break
+        if scene is not None:
+            scene.draw(frame, frame_index)
         if banner_text:
             _draw_banner(frame, banner_text)
         writer.write(frame)
@@ -209,6 +212,7 @@ def extract_event_clip(
     pre_sec: Optional[float] = None,
     post_sec: Optional[float] = None,
     draw_banner: Optional[bool] = None,
+    overlay: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Tek bir olay için [olay - pre_sec, olay_bitiş + post_sec] aralığını MP4 olarak keser."""
     pre = float(config.CLIP_PRE_SEC if pre_sec is None else pre_sec)
@@ -232,6 +236,8 @@ def extract_event_clip(
                 "fps": round(fps, 2),
             }
         start_f, end_f = rng
+        # Çizim hazırlığı dosya açılmadan önce: hata olursa yarım klip kalmasın
+        scene = overlay.prepare(start_f, end_f, fps, width, height) if overlay is not None else None
 
         parent = os.path.dirname(os.path.abspath(output_path))
         if parent:
@@ -243,7 +249,7 @@ def extract_event_clip(
             raise RuntimeError(f"Çıktı klibi oluşturulamadı: {output_path}")
         try:
             banner_txt = format_event_banner(event, fps=fps) if banner_on else None
-            written = _write_frame_range(cap, writer, start_f, end_f, banner_text=banner_txt)
+            written = _write_frame_range(cap, writer, start_f, end_f, banner_text=banner_txt, scene=scene)
         finally:
             writer.release()
 
@@ -259,7 +265,7 @@ def extract_event_clip(
                 "fps": round(fps, 2),
             }
 
-        return {
+        result = {
             "output_path": output_path,
             "start_sec": round(start_f / fps, 2),
             "end_sec": round((start_f + max(0, written - 1)) / fps, 2),
@@ -267,6 +273,9 @@ def extract_event_clip(
             "duration_sec": round(written / fps, 2),
             "fps": round(fps, 2),
         }
+        if scene is not None:
+            result["warnings"] = list(scene.warnings)
+        return result
     finally:
         cap.release()
 
@@ -279,6 +288,7 @@ def export_playlist_video(
     post_sec: Optional[float] = None,
     draw_banner: Optional[bool] = None,
     preserve_order: bool = True,
+    overlay: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Birden fazla olayı tek bir Toplantı Klibi (MP4 playlist) olarak birleştirir."""
     if not events:
@@ -327,7 +337,10 @@ def export_playlist_video(
                     if banner_on
                     else None
                 )
-                written = _write_frame_range(cap, writer, start_f, end_f, banner_text=banner_txt)
+                scene = overlay.prepare(start_f, end_f, fps, width, height) if overlay is not None else None
+                if scene is not None:
+                    warnings_list.extend(f"Olay #{idx}: {w}" for w in scene.warnings)
+                written = _write_frame_range(cap, writer, start_f, end_f, banner_text=banner_txt, scene=scene)
                 if written <= 0:
                     warnings_list.append(f"Olay #{idx} atlandı: hiç kare okunamadı ({ts:.1f} sn).")
                     continue

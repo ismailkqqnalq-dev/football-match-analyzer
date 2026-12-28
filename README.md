@@ -344,6 +344,21 @@ Antrenör/analist için komut satırı gerekmez: repo kökündeki **`SahaLens.ba
 3. Kapatmak için siyah pencerede Ctrl+C'ye basın. Sunucu yalnızca bu bilgisayardan (`127.0.0.1`) erişilebilir; erişim anahtarı her açılışta rastgele üretilir ve adres çubuğunda görünmez.
 Elle başlatmak için: `python utils/start_ui.py` (`--no-browser` tarayıcıyı açmaz).
 
+## Klip kesme ve isteğe bağlı taktik çizim
+`utils/export_clips.py` olaylardan kısa klip veya tek toplantı videosu keser:
+```powershell
+python utils/export_clips.py --video mac.mp4 --playlist meeting_playlist.json --output toplanti.mp4
+```
+Kliplerin üstüne çizim **varsayılan olarak kapalıdır**; istenirse `--draw` ile seçilir ve analiz çıktısındaki `tracking_data.csv` verilir:
+```powershell
+python utils/export_clips.py --video mac.mp4 --playlist meeting_playlist.json --output toplanti.mp4 --draw all --tracking data/exports/tracking_data.csv
+```
+- `rings`: oyuncuların ayağında takım renkli halka (Team A mavi, Team B sarı; forma renginden bağımsız). Kaleci ve hakem halka almaz.
+- `line`: savunan takımın son savunma çizgisi. Takımı program bulur; emin olamazsa çizgi çizmez ve uyarı yazar. `--defending-team "Team A"` ile siz de seçebilirsiniz.
+- `ball`: topu ayağında tutan oyuncuya ışık. Top görünmüyorsa ışık söner.
+
+Birkaçı birden `--draw rings,ball` gibi yazılır. `--video`, analiz edilen videonun aynısı olmalıdır (zaman eşlemesi saniyeyle yapılır). Çizim otomatik takip verisine dayanır: halka eksik kalabilir, takım karışabilir; toplantıda göstermeden önce klibi bir kez izleyin. Çizim klip kesmeyi belirgin yavaşlatır (1080p'de her saniyelik video için yaklaşık 2-3 saniye).
+
 ## Testler
 Otomatik birim, güvenlik ve uçtan uca (E2E) testlerini çalıştırmak için:
 ```powershell
