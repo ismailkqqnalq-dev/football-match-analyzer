@@ -28,7 +28,9 @@ from modules.report.clip_exporter import (  # noqa: E402
     filter_events_from_summary,
     load_playlist_json,
 )
-from modules.report.tactical_overlay import TEAMS, TacticalOverlay, parse_draw_items  # noqa: E402
+from modules.report.tactical_overlay import (  # noqa: E402
+    SHAPE_TEAMS, TEAMS, TacticalOverlay, parse_draw_items,
+)
 
 
 def parse_args(argv=None):
@@ -57,14 +59,23 @@ def parse_args(argv=None):
     parser.add_argument(
         "--draw",
         default=None,
-        help="Klip üstüne taktik çizim: rings,line,ball (virgülle) veya all. Verilmezse çizim yapılmaz.",
+        help=(
+            "Klip üstüne taktik çizim: rings,line,ball,shape,marking,triangles,formation (virgülle) "
+            "veya paket: defense, attack, all. Verilmezse çizim yapılmaz."
+        ),
     )
     parser.add_argument("--tracking", default=None, help="tracking_data.csv yolu (--draw için zorunlu)")
     parser.add_argument(
         "--defending-team",
         choices=TEAMS,
         default=None,
-        help="Savunma çizgisi çizilecek takım; verilmezse klip bazında otomatik bulunur",
+        help="Savunan takım; verilmezse klip bazında otomatik bulunur",
+    )
+    parser.add_argument(
+        "--shape-team",
+        choices=SHAPE_TEAMS,
+        default="defending",
+        help="Hatları (shape) çizilecek takım: savunan (varsayılan) veya top kendisindeki",
     )
     return parser.parse_args(argv)
 
@@ -79,7 +90,9 @@ def main(argv=None):
         if not args.tracking:
             raise SystemExit("--draw için takip verisi gerekir: --tracking <tracking_data.csv> ekleyin.")
         try:
-            overlay = TacticalOverlay(args.tracking, parse_draw_items(args.draw), args.defending_team)
+            overlay = TacticalOverlay(
+                args.tracking, parse_draw_items(args.draw), args.defending_team, args.shape_team
+            )
         except ValueError as exc:
             raise SystemExit(str(exc))
 
