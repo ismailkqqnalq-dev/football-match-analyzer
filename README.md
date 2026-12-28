@@ -351,13 +351,24 @@ python utils/export_clips.py --video mac.mp4 --playlist meeting_playlist.json --
 ```
 Kliplerin üstüne çizim **varsayılan olarak kapalıdır**; istenirse `--draw` ile seçilir ve analiz çıktısındaki `tracking_data.csv` verilir:
 ```powershell
-python utils/export_clips.py --video mac.mp4 --playlist meeting_playlist.json --output toplanti.mp4 --draw all --tracking data/exports/tracking_data.csv
+python utils/export_clips.py --video mac.mp4 --playlist meeting_playlist.json --output toplanti.mp4 --draw defense --tracking data/exports/tracking_data.csv
 ```
-- `rings`: oyuncuların ayağında takım renkli halka (Team A mavi, Team B sarı; forma renginden bağımsız). Kaleci ve hakem halka almaz.
-- `line`: savunan takımın son savunma çizgisi. Takımı program bulur; emin olamazsa çizgi çizmez ve uyarı yazar. `--defending-team "Team A"` ile siz de seçebilirsiniz.
-- `ball`: topu ayağında tutan oyuncuya ışık. Top görünmüyorsa ışık söner.
 
-Birkaçı birden `--draw rings,ball` gibi yazılır. `--video`, analiz edilen videonun aynısı olmalıdır (zaman eşlemesi saniyeyle yapılır). Çizim otomatik takip verisine dayanır: halka eksik kalabilir, takım karışabilir; toplantıda göstermeden önce klibi bir kez izleyin. Çizim klip kesmeyi belirgin yavaşlatır (1080p'de her saniyelik video için yaklaşık 2-3 saniye).
+| Öğe | Ne çizer | Ne zaman çizmez |
+|---|---|---|
+| `rings` | Oyuncuların ayağında takım renkli halka (Team A mavi, Team B sarı; forma renginden bağımsız). Kaleci ve hakem halka almaz. | — |
+| `line` | Savunan takımın son savunma çizgisi. | Savunan takım belli değilse. |
+| `ball` | Topu ayağında tutan oyuncuya ışık. | Top görünmüyorsa söner. |
+| `shape` | Takımın hatları (defans, orta saha, forvet ayrı kesik çizgiler). Varsayılan savunan takım; `--shape-team attacking` ile top kendisindeki takım. | 6'dan az oyuncu görünüyorsa, belirgin en az iki hat yoksa. Arada kalan oyuncu hiçbir hatta bağlanmaz. |
+| `marking` | Savunan oyuncudan tuttuğu rakibe ince bağ (bir oyuncu en fazla bir bağ). | Yakınlık anlıksa; en az 1 saniye birlikte gitmek gerekir. |
+| `triangles` | Topu tutan oyuncu ile 2 veya 3 takım arkadaşının üçgeni / baklavası. | Top sahibi belli değilse, pas yolu rakiple kapalıysa veya arkadaş 28 m'den uzaksa. |
+| `formation` | Sağ üstte "Savunma 4-4-2", "Hücum 3-2-5" gibi diziliş yazısı. | Takımın 10 saha oyuncusu birlikte yeterince (en az 2 sn) görünmüyorsa ya da oyuncular belirgin bir dizilişe oturmuyorsa. |
+
+Hazır paketler: `defense` = `line,shape,marking,formation,rings` (hatlar çizilirken `line` üst üste binmesin diye gizlenir, hat çıkmayan yerde görünür), `attack` = `ball,triangles,formation,rings`. `all` hepsini birden açar; hatlar ve bağlar savunan takımda, üçgen topu tutan takımda olduğu için ekran çoğunlukla okunur kalır, ama toplantıda bir paket kullanmak daha sadedir.
+
+Birkaçı birden `--draw rings,ball` gibi yazılır. `line`, `shape`, `marking` ve `formation` için savunan takımı program bulur; emin olamazsa çizmez ve uyarı yazar, `--defending-team "Team A"` ile siz de seçebilirsiniz. Çizilmeyen her öğe için Türkçe uyarı basılır.
+
+`--video`, analiz edilen videonun aynısı olmalıdır (zaman eşlemesi saniyeyle yapılır). Çizim otomatik takip verisine dayanır: halka eksik kalabilir, takım karışabilir (karışan oyuncu yanlış hatta ya da bağa girebilir), kameranın görmediği oyuncu hesaba katılmaz; toplantıda göstermeden önce klibi bir kez izleyin. Uzak çekimli amatör videolarda diziliş yazısı çoğu klipte çıkmaz. Çizim klip kesmeyi belirgin yavaşlatır (1080p'de her saniyelik video için yaklaşık 2-3 saniye).
 
 ## Testler
 Otomatik birim, güvenlik ve uçtan uca (E2E) testlerini çalıştırmak için:

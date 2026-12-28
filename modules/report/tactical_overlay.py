@@ -2,7 +2,9 @@
 tactical_overlay.py
 -------------------
 Kliplerin üstüne isteğe bağlı taktik çizim: takım renkli oyuncu halkaları (`rings`),
-savunan takımın son savunma çizgisi (`line`) ve toplu oyuncunun ışığı (`ball`).
+savunan takımın son savunma çizgisi (`line`), toplu oyuncunun ışığı (`ball`), takım hatları (`shape`),
+adam markajı bağları (`marking`), pas üçgeni (`triangles`) ve diziliş yazısı (`formation`).
+Hesaplar `tactical_shapes` içindedir; burada veri hazırlanır ve çizilir.
 
 Girdi yalnız `tracking_data.csv`dir; zaman eşlemesi `timestamp_sec` ile yapılır, bu yüzden
 `frame_step` ile atlamalı analizler ve 30/60 fps videolar aynı şekilde çalışır.
@@ -20,8 +22,20 @@ import numpy as np
 import pandas as pd
 
 from config import config
+from modules import tactics_board
+from modules.report import tactical_shapes as shapes
 
-DRAW_ITEMS = ("rings", "line", "ball")
+DRAW_ITEMS = ("rings", "line", "ball", "shape", "marking", "triangles", "formation")
+DRAW_PACKAGES = {
+    "defense": ("line", "shape", "marking", "formation", "rings"),
+    "attack": ("ball", "triangles", "formation", "rings"),
+    "all": DRAW_ITEMS,
+}
+SHAPE_TEAMS = ("defending", "attacking")
+_SIDE_ITEMS = (                       # hangi takımın savunduğunu bilmek gereken öğeler
+    ("line", "Savunma çizgisi"), ("shape", "takım hatları"),
+    ("marking", "markaj bağı"), ("formation", "diziliş yazısı"),
+)
 TEAMS = ("Team A", "Team B")
 TEAM_COLORS = {"Team A": (255, 170, 40), "Team B": (60, 220, 255)}  # BGR: mavi, sarı
 
@@ -68,15 +82,15 @@ _MAX_BOX_SHARE = 0.35      # kare yüksekliğine göre; daha büyük kutu yakın
 
 
 def parse_draw_items(text: str) -> FrozenSet[str]:
-    """`rings,line,ball` veya `all` metnini öğe kümesine çevirir."""
+    """`rings,line` veya `defense`/`attack`/`all` paketlerini öğe kümesine çevirir."""
     names = [part.strip().lower() for part in str(text).split(",") if part.strip()]
-    unknown = [n for n in names if n not in DRAW_ITEMS and n != "all"]
+    unknown = [n for n in names if n not in DRAW_ITEMS and n not in DRAW_PACKAGES]
     if unknown or not names:
         raise ValueError(
             f"Bilinmeyen çizim öğesi: {', '.join(unknown) or repr(text)}. "
-            f"Geçerli olanlar: {', '.join(DRAW_ITEMS)}, all (virgülle ayırın)."
+            f"Geçerli olanlar: {', '.join(DRAW_ITEMS)}, {', '.join(DRAW_PACKAGES)} (virgülle ayırın)."
         )
-    return frozenset(DRAW_ITEMS if "all" in names else names)
+    return frozenset(item for n in names for item in DRAW_PACKAGES.get(n, (n,)))
 
 
 class TrackingSource:
@@ -293,6 +307,12 @@ class ClipScene:
         self.line: List[List[str]] = []
         self.holder: List[Optional[str]] = []
         self.holder_alpha: List[float] = []
+        self.shape_team: Optional[str] = None
+        self.shape: List[List[List[str]]] = []      # kare başına hatlar, geriden öne
+        self.marking: List[List[Tuple[str, str]]] = []   # kare başına (savunan, rakip)
+        self.triangle: List[List[str]] = []         # kare başına [topu tutan, arkadaşlar]
+        self.triangle_alpha: List[float] = []
+        self.formation: List[Tuple[str, str]] = []  # klip boyunca sabit (takım, yazı)
         self.others: Dict[str, np.ndarray] = {}   # hakem: çizim almaz ama çizimin önünde kalır
         self.max_box_h = math.inf
 
@@ -309,16 +329,26 @@ class ClipScene:
         i = frame_index - self.first_frame
         n = len(self.holder)
         if not 0 <= i < n:
-            return {"rings": [], "line": [], "holder": None, "alpha": 0.0}
+            return {"rings": [], "line": [], "holder": None, "alpha": 0.0,
+                    "shape": [], "marking": [], "triangle": [], "formation": []}
         rings = [
             t for t in self.tracks
             if "rings" in self.items and self.sides[t] in TEAMS and t not in self.keepers and self._box(t, i)
         ]
+        shape = [[t for t in line if self._box(t, i)] for line in self.shape[i]]
+        shape = [line for line in shape if len(line) >= 2]
+        triangle = self.triangle[i] if all(self._box(t, i) for t in self.triangle[i]) else []
+        # Savunan takımın hatları çiziliyorsa son savunma çizgisi onların içindedir; üst üste binmesin
+        covered = bool(shape) and self.shape_team == self.defending_team
         return {
             "rings": rings,
-            "line": [t for t in self.line[i] if self._box(t, i)],
+            "line": [] if covered else [t for t in self.line[i] if self._box(t, i)],
             "holder": self.holder[i] if "ball" in self.items else None,
             "alpha": self.holder_alpha[i],
+            "shape": shape,
+            "marking": [p for p in self.marking[i] if self._box(p[0], i) and self._box(p[1], i)],
+            "triangle": triangle,
+            "formation": [text for _, text in self.formation],
         }
 
     def draw(self, frame: np.ndarray, frame_index: int) -> None:
@@ -326,13 +356,29 @@ class ClipScene:
         state = self.state(frame_index)
         holder = state["holder"]
         holder_box = self._box(holder, frame_index - self.first_frame) if holder else None
-        if not (state["rings"] or state["line"] or holder_box):
+        ground = any(state[k] for k in ("rings", "line", "shape", "marking", "triangle")) or holder_box
+        if not ground:
+            self._write_formation(frame)
             return
         i = frame_index - self.first_frame
         height, width = frame.shape[:2]
         unit = width / 1920.0
         layer = frame.copy()
         glow = np.zeros_like(frame)
+
+        if state["triangle"]:
+            layer = self._draw_triangle(layer, state["triangle"], i, unit)
+
+        # Bağ kısa olduğu için tutulan rakibin ayağına ayrıca ince bir halka konur
+        for tid, rival in state["marking"]:
+            a = tuple(int(v) for v in self._box(tid, i)[:2])
+            x, y, h, _ = self._box(rival, i)
+            b, r = (int(x), int(y)), max(4, int(h * 0.3))
+            color = _light(TEAM_COLORS[self.sides[tid]])
+            thick = max(1, round(3 * unit))
+            cv2.line(layer, a, b, color, thick, cv2.LINE_AA)
+            cv2.circle(layer, a, max(2, round(5 * unit)), color, -1, cv2.LINE_AA)
+            cv2.ellipse(layer, b, (r, max(2, int(r * 0.4))), 0, 0, 360, color, thick, cv2.LINE_AA)
 
         for tid in state["rings"]:
             fx, fy, h, _ = self._box(tid, i)
@@ -344,10 +390,10 @@ class ClipScene:
                         max(1, round((3 if a > 25 else 2) * unit)), cv2.LINE_AA)
 
         if state["line"]:
-            points = [np.array(self._box(t, i)[:2]) for t in state["line"]]
-            color = TEAM_COLORS[self.defending_team]
-            for p, q in zip(points, points[1:]):
-                _dashed_line(layer, p, q, color, unit)
+            self._draw_chain(layer, state["line"], i, TEAM_COLORS[self.defending_team], unit)
+
+        for line in state["shape"]:
+            self._draw_chain(layer, line, i, TEAM_COLORS[self.shape_team], unit)
 
         if holder_box:
             fx, fy, h, _ = holder_box
@@ -369,6 +415,40 @@ class ClipScene:
 
         front = self._foreground(frame, i)
         np.copyto(frame, np.where(front[..., None], frame, layer))
+        self._write_formation(frame)
+
+    def _draw_chain(self, layer: np.ndarray, ids: List[str], i: int, color, unit: float) -> None:
+        points = [np.array(self._box(t, i)[:2]) for t in ids]
+        for p, q in zip(points, points[1:]):
+            _dashed_line(layer, p, q, color, unit)
+
+    def _draw_triangle(self, layer: np.ndarray, ids: List[str], i: int, unit: float) -> np.ndarray:
+        """Hafif boyalı şekil: topu tutanın pas yolları belirgin, arkadaşlar arası kenar ince."""
+        corners = np.array([self._box(t, i)[:2] for t in ids], dtype=np.int32)
+        color = TEAM_COLORS[self.sides[ids[0]]]
+        painted = layer.copy()
+        cv2.fillPoly(painted, [corners], color, cv2.LINE_AA)
+        painted = cv2.addWeighted(painted, 0.22, layer, 0.78, 0)
+        for k in range(1, len(corners) - 1):
+            cv2.line(painted, tuple(corners[k]), tuple(corners[k + 1]), color, max(1, round(2 * unit)), cv2.LINE_AA)
+        for corner in corners[1:]:
+            cv2.line(painted, tuple(corners[0]), tuple(corner), color, max(1, round(4 * unit)), cv2.LINE_AA)
+        alpha = self.triangle_alpha[i]
+        return cv2.addWeighted(painted, alpha, layer, 1.0 - alpha, 0)
+
+    def _write_formation(self, frame: np.ndarray) -> None:
+        """Diziliş yazıları sağ üstte; olay başlığı sol üstte olduğu için çakışmaz."""
+        unit = frame.shape[1] / 1920.0
+        size = max(14, int(round(34 * unit)))
+        pad, y = size // 2, max(8, int(round(20 * unit)))
+        for team, text in self.formation:
+            width = int(tactics_board._text_width(text, size)) + 2 * pad
+            height = size + pad
+            x = frame.shape[1] - width - max(8, int(round(20 * unit)))
+            box = frame[y:y + height, x:x + width]
+            box[:] = (box * 0.3).astype(np.uint8)
+            tactics_board._draw_text(frame, text, (x + width // 2, y + height // 2), size, TEAM_COLORS[team])
+            y += height + max(4, pad // 2)
 
     def _foreground(self, frame: np.ndarray, i: int) -> np.ndarray:
         """Oyuncu kutuları içinde çim olmayan ve gövdeye bağlı pikseller."""
@@ -408,6 +488,10 @@ def _not_grass(frame: np.ndarray, left: int, right: int, top: int, bottom: int) 
     return cv2.morphologyEx(body, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
 
 
+def _light(color) -> Tuple[int, int, int]:
+    return tuple(int(c * 0.4 + 255 * 0.6) for c in color)
+
+
 def _dashed_line(img, p: np.ndarray, q: np.ndarray, color, unit: float) -> None:
     length = float(np.hypot(*(q - p)))
     if length < 1:
@@ -424,10 +508,16 @@ def _dashed_line(img, p: np.ndarray, q: np.ndarray, color, unit: float) -> None:
 class TacticalOverlay:
     """İstenen çizim öğeleri + takip verisi; her klip için bir `ClipScene` hazırlar."""
 
-    def __init__(self, tracking_csv: str, items: FrozenSet[str], defending_team: Optional[str] = None):
+    def __init__(
+        self, tracking_csv: str, items: FrozenSet[str], defending_team: Optional[str] = None,
+        shape_team: str = "defending",
+    ):
+        if shape_team not in SHAPE_TEAMS:
+            raise ValueError(f"shape_team {SHAPE_TEAMS} değerlerinden biri olmalı: {shape_team!r}")
         self.source = TrackingSource(tracking_csv)
         self.items = frozenset(items)
         self.defending_team = defending_team
+        self.shape_team = shape_team
 
     def prepare(self, start_frame: int, end_frame: int, fps: float, width: int, height: int) -> ClipScene:
         edge = int(round(_EDGE_SEC * fps))
@@ -439,6 +529,10 @@ class TacticalOverlay:
         scene.line = [[] for _ in range(n)]
         scene.holder = [None] * n
         scene.holder_alpha = [0.0] * n
+        scene.shape = [[] for _ in range(n)]
+        scene.marking = [[] for _ in range(n)]
+        scene.triangle = [[] for _ in range(n)]
+        scene.triangle_alpha = [0.0] * n
 
         t0, t1 = start_frame / fps, end_frame / fps
         context = self.source.read(t0 - _CONTEXT_SEC, t1 + _CONTEXT_SEC)
@@ -467,10 +561,15 @@ class TacticalOverlay:
                 g[["bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"]].to_numpy(float), grid, _PLAYER_GAP_SEC,
             )
 
-        if self.items & {"ball", "line"}:
+        if self.items - {"rings"}:
             self._find_holder(scene, window, grid, fps)
-        if "line" in self.items:
-            self._find_line(scene, humans, (t0, t1), fps)
+        clip = (start_frame - first, end_frame - first + 1)   # ısınma payı hariç kareler
+        if self.items & {name for name, _ in _SIDE_ITEMS}:
+            defends_right = self._defending_side(scene, humans, (t0, t1), fps)
+            if defends_right is not None:
+                self._find_tactics(scene, defends_right, clip, fps)
+        if "triangles" in self.items:
+            self._find_triangles(scene, clip, fps)
         return scene
 
     def _load_tracks(self, scene: ClipScene, humans: pd.DataFrame, grid: np.ndarray) -> None:
@@ -514,9 +613,10 @@ class TacticalOverlay:
                 for i in range(start, end):
                     scene.holder_alpha[i] = min(1.0, (i - start + 1) / fade, (end - i) / fade)
 
-    def _find_line(
+    def _defending_side(
         self, scene: ClipScene, humans: pd.DataFrame, clip: Tuple[float, float], fps: float
-    ) -> None:
+    ) -> Optional[bool]:
+        """Savunan takımı `scene`e yazar; sağ kaleyi savunuyorsa True. Belirsizse uyarır, None döner."""
         outfield = humans[~humans["track_id"].isin(scene.keepers)]
         right_team = _right_side_team(outfield)
 
@@ -528,24 +628,27 @@ class TacticalOverlay:
         if pd.notna(play_x) and abs(play_x - half_line) >= _PLAY_MARGIN_M:
             play_side = "right" if play_x > half_line else "left"
 
+        names = ", ".join(label for item, label in _SIDE_ITEMS if item in self.items)
+        missed = f"{names[0].upper()}{names[1:]} çizilmedi"
         team = self.defending_team
         if team is None:
             team, reason = self._auto_defending_team(scene, right_team, play_side, fps)
             if team is None:
-                scene.warnings.append(
-                    f"Savunma çizgisi çizilmedi: {reason}. --defending-team ile takımı verebilirsiniz."
-                )
-                return
+                scene.warnings.append(f"{missed}: {reason}. --defending-team ile takımı verebilirsiniz.")
+                return None
         if right_team is not None:
             defends_right = team == right_team
         elif play_side is not None:
             defends_right = play_side == "right"
         else:
-            scene.warnings.append(f"Savunma çizgisi çizilmedi: {team} takımının hangi kaleyi savunduğu belirsiz.")
-            return
+            scene.warnings.append(f"{missed}: {team} takımının hangi kaleyi savunduğu belirsiz.")
+            return None
         scene.defending_team = team
+        return defends_right
 
-        ids = [t for t in scene.tracks if scene.sides[t] == team and t not in scene.keepers]
+    def _find_line(self, scene: ClipScene, defends_right: bool, fps: float) -> None:
+        team = scene.defending_team
+        ids = self._outfield(scene, team)
         if not ids:
             scene.warnings.append(f"Savunma çizgisi çizilmedi: {team} oyuncusu görünmüyor.")
             return
@@ -580,6 +683,101 @@ class TacticalOverlay:
                 f"Savunma çizgisi çizilmedi: {team} savunmasında aynı anda en az "
                 f"{_LINE_MIN_PLAYERS} oyuncu görünmüyor."
             )
+
+    @staticmethod
+    def _outfield(scene: ClipScene, team: str) -> List[str]:
+        return [t for t in scene.tracks if scene.sides[t] == team and t not in scene.keepers]
+
+    @staticmethod
+    def _visible(scene: ClipScene, ids: List[str]) -> np.ndarray:
+        """(oyuncu, kare): kutusu çizilebilen ve saha konumu olan kareler."""
+        n = len(scene.holder)
+        out = np.array([[scene._box(t, i) is not None for i in range(n)] for t in ids], dtype=bool)
+        out = out.reshape(len(ids), n)
+        for k, t in enumerate(ids):
+            out[k] &= np.isfinite(scene.tracks[t][:, 4:6]).all(axis=1)
+        return out
+
+    def _attack_view(
+        self, scene: ClipScene, ids: List[str], defends_right: bool, fps: float
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(derinlik, yan konum, görünürlük): derinlik takımın kendi kalesinden ölçülür."""
+        stack = np.stack([scene.tracks[t] for t in ids]) if ids else np.empty((0, len(scene.holder), 6))
+        x = stack[..., 4]
+        depth = shapes.smooth_depth(config.PITCH_LENGTH_M - x if defends_right else x, fps)
+        return depth, stack[..., 5], self._visible(scene, ids) & np.isfinite(depth)
+
+    def _find_tactics(
+        self, scene: ClipScene, defends_right: bool, clip: Tuple[int, int], fps: float
+    ) -> None:
+        defending = scene.defending_team
+        attacking = TEAMS[1 - TEAMS.index(defending)]
+        if "line" in self.items:
+            self._find_line(scene, defends_right, fps)
+
+        sides = {defending: defends_right, attacking: not defends_right}
+        formations: Dict[str, str] = {}
+        if self.items & {"formation", "shape"}:
+            for team, label in ((defending, "Savunma"), (attacking, "Hücum")):
+                depth, lateral, visible = self._attack_view(scene, self._outfield(scene, team), sides[team], fps)
+                name, reason = shapes.read_formation(
+                    depth[:, slice(*clip)], lateral[:, slice(*clip)], visible[:, slice(*clip)], fps
+                )
+                if name:
+                    formations[team] = name
+                    if "formation" in self.items:
+                        scene.formation.append((team, f"{label} {name}"))
+                elif "formation" in self.items:
+                    scene.warnings.append(f"{label} dizilişi yazılmadı: {team} — {reason}.")
+
+        if "shape" in self.items:
+            team = defending if self.shape_team == "defending" else attacking
+            scene.shape_team = team
+            ids = self._outfield(scene, team)
+            depth, lateral, visible = self._attack_view(scene, ids, sides[team], fps)
+            lines = shapes.shape_lines(depth, lateral, visible, fps, formations.get(team))
+            scene.shape = [[[ids[k] for k in line] for line in frame] for frame in lines]
+            if not any(scene.shape[slice(*clip)]):
+                scene.warnings.append(
+                    f"Takım hatları çizilmedi: {team} oyuncularından belirgin en az iki hat görünmüyor."
+                )
+
+        if "marking" in self.items:
+            self._find_marking(scene, defending, attacking, clip, fps)
+
+    def _find_marking(
+        self, scene: ClipScene, defending: str, attacking: str, clip: Tuple[int, int], fps: float
+    ) -> None:
+        def table(ids: List[str]) -> np.ndarray:
+            out = np.full((len(ids), len(scene.holder), 5), np.nan)
+            for k, (t, visible) in enumerate(zip(ids, self._visible(scene, ids))):
+                x1, y1, x2, y2, px, py = scene.tracks[t].T
+                out[k] = np.where(visible[:, None], np.column_stack([px, py, (x1 + x2) / 2.0, y2, y2 - y1]), np.nan)
+            return out
+
+        ours, theirs = self._outfield(scene, defending), self._outfield(scene, attacking)
+        pairs = shapes.marking_pairs(table(ours), table(theirs), fps)
+        scene.marking = [[(ours[j], theirs[k]) for j, k in frame] for frame in pairs]
+        if not any(scene.marking[slice(*clip)]):
+            scene.warnings.append("Markaj bağı çizilmedi: bir süre yakın kalıp birlikte giden çift yok.")
+
+    def _find_triangles(self, scene: ClipScene, clip: Tuple[int, int], fps: float) -> None:
+        ids = list(scene.tracks)
+        xy = np.stack([scene.tracks[t][:, 4:6] for t in ids]) if ids else np.empty((0, len(scene.holder), 2))
+        xy = np.where(self._visible(scene, ids)[..., None], xy, np.nan)
+        usable = np.array([scene.sides[t] in TEAMS and t not in scene.keepers for t in ids], dtype=bool)
+        index = {t: k for k, t in enumerate(ids)}
+        holders = [None if t is None else index[t] for t in scene.holder]
+        found = shapes.passing_shapes(xy, [scene.sides[t] for t in ids], usable, holders, fps)
+        scene.triangle = [[ids[k] for k in shape] for shape in found]
+        fade = max(1.0, _HOLD_FADE_SEC * fps)
+        for start, end, on in _runs([bool(shape) for shape in scene.triangle]):
+            if on:
+                for i in range(start, end):
+                    scene.triangle_alpha[i] = min(1.0, (i - start + 1) / fade, (end - i) / fade)
+        if not any(scene.triangle[slice(*clip)]):
+            reason = "iki takım arkadaşına açık pas yolu yok" if any(scene.holder) else "topu tutan oyuncu belli değil"
+            scene.warnings.append(f"Pas üçgeni çizilmedi: {reason}.")
 
     @staticmethod
     def _auto_defending_team(
