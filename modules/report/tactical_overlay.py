@@ -38,6 +38,8 @@ _BALL_GAP_SEC = 0.35
 _SMOOTH_SEC = 0.33
 _DEPTH_SMOOTH_SEC = 1.0
 
+_TEAM_MAX_PLAYERS = 11
+
 _GK_MAX_DEPTH_M = 22.0
 _GK_MAX_LATERAL_M = 18.0
 _GK_MIN_DEEPEST_SHARE = 0.7
@@ -155,7 +157,26 @@ def _split_humans(df: pd.DataFrame) -> pd.DataFrame:
         return humans.assign(side=pd.Series(dtype=str))
     teams = humans[humans["team"] != "Referee"].groupby("track_id")["team"].agg(_majority)
     humans["side"] = humans["track_id"].map(teams).fillna("")
-    return humans
+    return _drop_bystanders(humans)
+
+
+def _drop_bystanders(humans: pd.DataFrame) -> pd.DataFrame:
+    """Seyirci ve yedekleri çıkarır: saha dışında duranlar ve takımın 11 kişiyi aşan kenardaki fazlası.
+
+    Kalibrasyon hatası kenardaki seyirciyi birkaç metre içeride gösterebildiği için saha sınırı tek başına yetmez.
+    """
+    inside = pd.concat([
+        humans["pitch_x"], config.PITCH_LENGTH_M - humans["pitch_x"],
+        humans["pitch_y"], config.PITCH_WIDTH_M - humans["pitch_y"],
+    ], axis=1).min(axis=1, skipna=False)
+    outside = inside.groupby(humans["track_id"]).median() < 0
+    keep = ~humans["track_id"].map(outside)
+    humans = humans[keep]
+
+    touchline = np.minimum(humans["pitch_y"], config.PITCH_WIDTH_M - humans["pitch_y"])
+    rank = touchline.groupby([humans["frame_idx"], humans["side"]]).rank(method="first", ascending=False)
+    extra = ((rank > _TEAM_MAX_PLAYERS) & humans["side"].isin(TEAMS)).groupby(humans["track_id"]).mean() > 0.5
+    return humans[~humans["track_id"].map(extra).astype(bool)].copy()
 
 
 def _goalkeeper_ids(humans: pd.DataFrame) -> set:

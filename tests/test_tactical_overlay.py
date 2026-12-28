@@ -261,3 +261,31 @@ def test_cli_rejects_bad_draw_arguments_before_writing(tmp_path, extra, message)
         _cli(tmp_path, _video(tmp_path), *extra)
     assert message in str(exc.value)
     assert not (tmp_path / "out.mp4").exists()
+
+
+def test_spectators_and_seated_substitutes_get_no_ring():
+    """Kenardaki seyirciler sahanın birkaç metre içinde hesaplanabilir; takım 11 kişiyi aşamaz."""
+    from modules.report.tactical_overlay import _split_humans
+
+    rows = []
+    for frame in range(10):
+        def add(track, x, y):
+            rows.append({"frame_idx": frame, "track_id": track, "class_name": "player", "team": "Team A",
+                         "pitch_x": x, "pitch_y": y})
+        for k in range(10):
+            add(f"oyuncu{k}", 40.0 + 3 * k, 15.0 + 4 * k)
+        for k in range(8):
+            add(f"seyirci{k}", 45.0 + 4 * k, 1.0 + 0.4 * k)
+        add("yedek", 60.0, 69.0)
+    kept = set(_split_humans(pd.DataFrame(rows))["track_id"])
+    assert {f"oyuncu{k}" for k in range(10)} <= kept
+    assert "yedek" not in kept
+    assert len(kept) <= 11
+
+
+def test_player_without_pitch_position_is_kept():
+    from modules.report.tactical_overlay import _split_humans
+
+    rows = [{"frame_idx": f, "track_id": "7", "class_name": "player", "team": "Team A",
+             "pitch_x": float("nan"), "pitch_y": float("nan")} for f in range(5)]
+    assert set(_split_humans(pd.DataFrame(rows))["track_id"]) == {"7"}
