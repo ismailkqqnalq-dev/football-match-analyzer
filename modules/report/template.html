@@ -537,6 +537,7 @@
     <button class="tab-btn" data-tab="formation">Diziliş</button>
     <button class="tab-btn" data-tab="zones">Bölgeler</button>
     <button class="tab-btn" data-tab="plan">Maç Planı</button>
+    <button class="tab-btn" data-tab="moments" id="moments-tab-btn" style="display:none;">Önemli Anlar</button>
     <button class="tab-btn" data-tab="clips">Toplantı Klipleri (<span id="playlist-count">0</span>)</button>
     <button class="tab-btn" data-tab="manual">Olay Ekle</button>
   </nav>
@@ -892,6 +893,19 @@
   </section>
 
   <!-- TAB 4: TOPLANTI KLİPLERİ (P5-3) -->
+  <section id="tab-moments" class="tab-panel">
+    <div class="card summary-card">
+      <h3>Goller ve Önemli Anlar</h3>
+      <p id="moments-note" style="font-size:0.83rem; color:var(--muted); margin-top:0;"></p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Dakika</th><th>Tür</th><th>Neden seçildi</th><th>İşlem</th></tr></thead>
+          <tbody id="moments-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <section id="tab-clips" class="tab-panel">
     <div class="card summary-card">
       <h3>Toplantı Klibi Listesi (5 sn Önce – 5 sn Sonra)</h3>
@@ -2045,6 +2059,38 @@
       renderPlaylist();
     }
   });
+
+  // --- Önemli anlar (yalnız --key-moments ile üretildiyse) ---
+  const KM = DATA.key_moments;
+  if (KM && Array.isArray(KM.moments)) {
+    document.getElementById("moments-tab-btn").style.display = "";
+    document.getElementById("moments-note").textContent =
+      "Program oyuncuların dizilişine bakarak seçti; skoru ve hakem kararını bilmez, izleyip doğrulayın. " +
+      "\"Gol olabilir\" anların ardından santra yapıldığı görüldü. " +
+      (KM.second_half_start_sec == null ? "" :
+        "İkinci yarı başlangıcı " + fmtTime(KM.second_half_start_sec) + (KM.second_half_given ? " (elle verildi). " : " sayıldı (kaydın ortası). ")) +
+      "Klipler çıktı klasöründeki key_moments/clips içinde.";
+    const kmBody = document.getElementById("moments-tbody");
+    const kmEvent = function (m) {   // oynatıcı iki yandan 5 sn ekler
+      return { time_sec: m.time_sec, start_time_sec: m.clip_start_sec + 5, end_time_sec: m.clip_end_sec - 5 };
+    };
+    const kmLabel = function (m) { return (m.likely_goal ? "Gol olabilir: " : "Önemli an: ") + m.reason; };
+    KM.moments.forEach(function (m, idx) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td>" + esc(m.rank) + "</td><td>" + esc(fmtTime(m.time_sec)) + "</td>" +
+        "<td>" + (m.likely_goal ? "<strong>Gol olabilir</strong>" : "Önemli an") + "</td><td>" + esc(m.reason) + "</td>" +
+        '<td><button type="button" class="pill-btn active" data-km-play="' + idx + '">▶ İzle</button> ' +
+        '<button type="button" class="pill-btn" data-km-add="' + idx + '">Listeye Ekle</button></td>';
+      kmBody.appendChild(tr);
+    });
+    kmBody.addEventListener("click", function (e) {
+      const play = e.target.getAttribute("data-km-play"), add = e.target.getAttribute("data-km-add");
+      const m = KM.moments[Number(play !== null ? play : add)];
+      if (play !== null) playEventClip(kmEvent(m), kmLabel(m));
+      else if (add !== null) { addEventToPlaylist(kmEvent(m), kmLabel(m)); e.target.textContent = "Eklendi"; }
+    });
+  }
 
   document.getElementById("btn-clear-playlist").addEventListener("click", function () {
     playlistEvents.length = 0;

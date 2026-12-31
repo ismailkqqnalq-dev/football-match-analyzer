@@ -650,6 +650,14 @@ EXPORT_MANUAL_EVENTS_FILENAME = "manual_events.csv"
 # utils/tv_pass_analysis.py çıktısı (summary.json + pass_moments.csv) bu alt klasörde aranır
 EXPORT_TV_PASS_DIRNAME = "tv_passes"
 EXPORT_MODEL_MANIFEST_FILENAME = "model_manifest.json"
+# Gol ve önemli an listesi (modules/key_moments): maç bitince sahayı arka plandan oturtur, liste ve klip çıkarır.
+# Yalnız tribünde sabit duran, dönen kamera; uzun sürer. Varsayılan KAPALI. CLI: --key-moments
+# Görülmemiş 2 maçta (10 dakikada 5 klip): 17 golün 16'sı, 27 önemli anın 23'ü listede.
+KEY_MOMENTS_ENABLED = False
+KEY_MOMENTS_PER_10MIN = 5
+KEY_MOMENTS_MODEL_PATH = os.path.join(MODELS_DIR, "football_key_moments_v7.joblib")
+KEY_MOMENTS_MODEL_SHA256 = "16dc55e17a6f6fa3563a53fda8b3234f4380881bc156085125fcd7fe4371882a"
+
 # P5-2: Olay bazli video klip kesimi ve toplanti klibi ayarlari
 EXPORT_CLIPS_DIRNAME = "clips"
 CLIP_PRE_SEC = 5.0              # Olay anindan kac saniye once kesime baslanacagi

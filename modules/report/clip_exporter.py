@@ -271,6 +271,23 @@ def extract_event_clip(
         cap.release()
 
 
+def export_event_windows(video_path: str, windows: List[Tuple[float, float, str]]) -> None:
+    """Hazır (başlangıç_sn, bitiş_sn, çıktı yolu) aralıklarını yazısız ayrı MP4'lere keser."""
+    cap, fps, width, height, _ = _open_video_meta(video_path)
+    try:
+        fourcc = cv2.VideoWriter_fourcc(*getattr(config, "VIDEO_CODEC", "mp4v"))
+        for start, end, path in windows:
+            writer = cv2.VideoWriter(path, fourcc, fps, (width, height))
+            if not writer.isOpened():
+                raise RuntimeError(f"Çıktı klibi oluşturulamadı: {path}")
+            try:
+                _write_frame_range(cap, writer, int(round(start * fps)), int(round(end * fps)))
+            finally:
+                writer.release()
+    finally:
+        cap.release()
+
+
 def export_playlist_video(
     video_path: str,
     events: List[Dict[str, Any]],
