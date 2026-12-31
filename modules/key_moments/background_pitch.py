@@ -38,7 +38,7 @@ SAMPLE_SEC = 10.0              # panorama için örnek aralığı
 TRACK_SEC = 0.7                # maç boyunca kamera yönü bu aralıkla bulunur
 MAX_GAP_SEC = 0.75             # iki ölçüm arası bundan uzunsa ara doldurulmaz
 FOCALS = np.geomspace(700, 9000, 24)
-MIN_PITCH_FIT = 0.25           # saha noktalarının en az bu payı 1 derece içinde oturmalı (13 maçta kötüler ≤0,18, iyiler ≥0,34)
+MIN_PITCH_FIT = 0.25           # 1 derece içine oturan nokta payı; bilerek yanlış maçın noktalarıyla en çok 0,20, doğru sahada en az 0,34
 MIN_COVERAGE = 0.5             # kameranın bulunduğu ölçümlerin payı
 
 
