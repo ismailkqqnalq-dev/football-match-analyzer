@@ -55,7 +55,8 @@ def find_moments(tracks_dir: str, half: Optional[float] = None, per_10min: Optio
     if list(kickoff.columns) != models["kickoff_columns"] or list(danger.columns) != models["danger_columns"]:
         raise ValueError("Önemli an modeli bu program sürümüyle uyumlu değil")
     kickoffs = finder.pick_kickoffs(finder.kickoff_scores(models["kickoff"], kickoff), models["kickoff_threshold"], half)
-    moments = finder.rank_moments(finder._average_proba(models["danger"], danger), finder.likely_goals(rules, kickoffs))
+    importance = finder._average_proba(models["danger"], danger)
+    moments = finder.rank_moments(importance, finder.likely_goals(rules, importance, kickoffs))
     picked = finder.select_clips(moments, duration, config.KEY_MOMENTS_PER_10MIN if per_10min is None else per_10min)
     for rank, m in enumerate(picked, start=1):
         m.update(rank=rank, reason=finder.describe(m, rules), score=round(m["score"], 3))

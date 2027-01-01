@@ -4,7 +4,7 @@ finder.py
 Saha konumlarından gol ve önemli an listesi çıkarır.
 
 1. Santra: iki takım kendi yarısına dizilip durunca orta saha vuruşu aranır (öğrenen model).
-   Golden sonra santra yapılır; santradan 20-70 sn önceki en tehlikeli an "gol olabilir" sayılır.
+   Golden sonra santra yapılır; santradan önceki en tehlikeli an "gol olabilir" sayılır (beklenen gecikme ağırlığıyla).
 2. Tehlike: her saniyeye oyuncu dizilişi, hız ve toptan bir önem puanı verilir (öğrenen model).
 Liste önce olası golleri, sonra puanı yüksek anları içerir. Skoru ya da hakem kararını bilmez.
 
@@ -29,7 +29,9 @@ MIN_GAP = 20                  # iki an arası en az süre (sn)
 CLIP_BEFORE, CLIP_AFTER, GOAL_AFTER = 10, 5, 15
 CLIP_UNIT = CLIP_BEFORE + CLIP_AFTER
 KICKOFF_EDGE = 120            # maç başı ve ikinci yarı başı santrası gol sayılmaz (sn)
-GOAL_LAG = (20, 70)           # golden santraya geçen süre (sn)
+GOAL_LAG = (20, 70)           # bu aralıkta atak yoksa santra gol sayılmaz (sn)
+GOAL_SEARCH = (12, 80)        # gol anının arandığı aralık, santradan geriye (sn)
+GOAL_LAG_MEAN, GOAL_LAG_STD = 38.3, 14.4   # golden santraya geçen süre; 7 maç, 36 gol
 MAX_MOMENTS = 200
 
 
@@ -288,16 +290,18 @@ def _spaced(scores: np.ndarray, taken: List[float], limit: int) -> List[Tuple[in
     return out
 
 
-def likely_goals(rules: pd.DataFrame, kickoffs: List[int]) -> List[Dict[str, Any]]:
-    """Her santra için 20-70 sn önceki en tehlikeli an."""
+def likely_goals(rules: pd.DataFrame, danger: np.ndarray, kickoffs: List[int]) -> List[Dict[str, Any]]:
+    """Öncesinde atak olan her santra için golün en olası anı: önem puanı x beklenen gecikme."""
     puan = rules.puan.to_numpy()
-    cand = [(t, round(float(puan[i]), 2)) for i, t in _spaced(puan, [], len(puan)) if puan[i] > 0]
+    attacks = [t for i, t in _spaced(puan, [], len(puan)) if puan[i] > 0]
     goals: Dict[float, Dict[str, Any]] = {}
     for k in kickoffs:
-        near = [c for c in cand if GOAL_LAG[0] <= k - c[0] <= GOAL_LAG[1]]
-        if near:
-            t, s = max(near, key=lambda c: c[1])
-            goals.setdefault(t, {"time_sec": t, "likely_goal": True, "score": s, "kickoff_sec": k})
+        if not any(GOAL_LAG[0] <= k - t <= GOAL_LAG[1] for t in attacks):
+            continue
+        t = np.arange(max(0, k - GOAL_SEARCH[1]), k - GOAL_SEARCH[0] + 1) + 0.5
+        s = danger[t.astype(int)] * np.exp(-0.5 * ((k - t - GOAL_LAG_MEAN) / GOAL_LAG_STD) ** 2)
+        i = int(s.argmax())
+        goals.setdefault(float(t[i]), {"time_sec": float(t[i]), "likely_goal": True, "score": float(s[i]), "kickoff_sec": k})
     return sorted(goals.values(), key=lambda m: -m["score"])
 
 

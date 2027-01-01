@@ -25,11 +25,18 @@ def test_kickoffs_ignore_match_start_and_second_half_start():
     assert finder.pick_kickoffs(scores, 0.5, half=None) == [905, 2000]
 
 
-def test_goal_is_the_most_dangerous_moment_before_kickoff():
-    puan = np.zeros(300)
-    puan[[100, 140, 195]] = [3.0, 5.0, 9.0]          # 195 santraya çok yakın, gol olamaz
-    goals = finder.likely_goals(pd.DataFrame({"puan": puan}), [200])
-    assert [(g["time_sec"], g["kickoff_sec"]) for g in goals] == [(140.5, 200)]
+def test_goal_moment_weighs_danger_by_usual_kickoff_delay():
+    puan, danger = np.zeros(300), np.zeros(300)
+    puan[130] = 1.0
+    danger[[125, 162, 195]] = [0.8, 0.7, 0.99]       # 125: 75 sn önce, fazla erken; 195: santraya çok yakın
+    goals = finder.likely_goals(pd.DataFrame({"puan": puan}), danger, [200])
+    assert [(g["time_sec"], g["kickoff_sec"]) for g in goals] == [(162.5, 200)]
+
+
+def test_kickoff_without_attack_is_not_a_goal():
+    puan, danger = np.zeros(300), np.full(300, 0.5)
+    puan[195] = 1.0
+    assert finder.likely_goals(pd.DataFrame({"puan": puan}), danger, [200]) == []
 
 
 def test_goals_come_first_and_moments_keep_distance():
