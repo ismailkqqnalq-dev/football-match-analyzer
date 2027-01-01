@@ -10,6 +10,9 @@ veya tek bir Toplantı Klibi (MP4 playlist) üretir.
 
     # Özet JSON üzerinden doğrudan filtreleyerek:
     python utils/export_clips.py --video mac.mp4 --summary data/exports/match_analytics_summary.json --kind passes --event-type turnover --limit 10 --output top_kayiplari.mp4
+
+    # İsteğe bağlı taktik çizimle (verilmezse çizim yok):
+    python utils/export_clips.py --video mac.mp4 --playlist meeting_playlist.json --output toplanti.mp4 --draw all --tracking data/exports/tracking_data.csv
 """
 
 import argparse
@@ -25,6 +28,7 @@ from modules.report.clip_exporter import (  # noqa: E402
     filter_events_from_summary,
     load_playlist_json,
 )
+from modules.report.tactical_overlay import TEAMS, TacticalOverlay, parse_draw_items  # noqa: E402
 
 
 def parse_args(argv=None):
@@ -50,6 +54,18 @@ def parse_args(argv=None):
     parser.add_argument("--output", default=None, help="Birleşik toplantı klibi MP4 yolu")
     parser.add_argument("--split-dir", default=None, help="Her olayı ayrı MP4 olarak yazılacak klasör")
     parser.add_argument("--no-banner", action="store_true", help="Üst sol olay başlığını kapat")
+    parser.add_argument(
+        "--draw",
+        default=None,
+        help="Klip üstüne taktik çizim: rings,line,ball (virgülle) veya all. Verilmezse çizim yapılmaz.",
+    )
+    parser.add_argument("--tracking", default=None, help="tracking_data.csv yolu (--draw için zorunlu)")
+    parser.add_argument(
+        "--defending-team",
+        choices=TEAMS,
+        default=None,
+        help="Savunma çizgisi çizilecek takım; verilmezse klip bazında otomatik bulunur",
+    )
     return parser.parse_args(argv)
 
 
@@ -57,6 +73,15 @@ def main(argv=None):
     args = parse_args(argv)
     if not args.output and not args.split_dir:
         raise SystemExit("En az bir çıktı belirtin: --output <toplanti.mp4> veya --split-dir <klasor>")
+
+    overlay = None
+    if args.draw is not None:
+        if not args.tracking:
+            raise SystemExit("--draw için takip verisi gerekir: --tracking <tracking_data.csv> ekleyin.")
+        try:
+            overlay = TacticalOverlay(args.tracking, parse_draw_items(args.draw), args.defending_team)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
 
     if args.playlist:
         events = load_playlist_json(args.playlist)
@@ -89,6 +114,7 @@ def main(argv=None):
             post_sec=args.post_sec,
             draw_banner=draw_banner,
             preserve_order=preserve_order,
+            overlay=overlay,
         )
         print(
             f"[Klip] Toplantı videosu oluşturuldu: {res['output_path']} "
@@ -110,10 +136,13 @@ def main(argv=None):
                 pre_sec=args.pre_sec,
                 post_sec=args.post_sec,
                 draw_banner=draw_banner,
+                overlay=overlay,
             )
             if info.get("skipped"):
                 print(f"[Klip] Atlandı (#{idx}): {info.get('warning')}")
                 continue
+            for w in info.get("warnings") or []:
+                print(f"[Klip] Uyarı (#{idx}): {w}")
             split_paths.append(info["output_path"])
         print(f"[Klip] {len(split_paths)} ayrı klip yazıldı: {args.split_dir}")
         result["split_clips"] = split_paths
