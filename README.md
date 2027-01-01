@@ -182,6 +182,17 @@ Sayfada birden çok video varsa ilki alınır. Sayfada indirilebilir video yoksa
 - `--frame-step N`: Her `N` kareden yalnızca birini işler ve tüm zaman/hız hesaplarını etkin FPS (`kaynak_fps / N`) ile yürütür (varsayılan: `1`; ör. 50 fps videoda `2` ile ~2 kat hız).
 - `--no-analytics`: Video bitiminde Adım 7 taktik analiz ve ısı haritası üretimini atlar.
 - `--no-ml`: Video bitiminde Adım 8 taktik ve scouting ML analizini (`xP`/`xT`, rol kümeleme, tempo/anomali) atlar.
+- `--key-moments`: Maç bitince golleri ve önemli anları bulur, raporda "Önemli Anlar" sekmesine yazar ve kısa klipler keser (varsayılan: kapalı). `--second-half-start 48:30` ikinci yarının videoda başladığı anı verir; verilmezse kaydın ortası sayılır.
+
+#### Önemli anlar (`--key-moments`)
+Program iki şeye bakar: golden sonra yapılan **santra** (iki takım kendi yarısına dizilip durur) ve oyuncu dizilişinden çıkan **tehlike puanı**. Sahayı, tribün ve ağaç gibi yerinden oynamayan arka plandan oturtur. Bitmiş bir analiz için videoyu baştan işlemeden de çalışır:
+```bash
+python utils/find_key_moments.py --video mac.mp4 --export-dir data/exports
+```
+- Çıktı: `key_moments/key_moments.json`, `key_moments/clips/*.mp4` ve rapordaki "Önemli Anlar" sekmesi. Diğer çıktı dosyaları değişmez.
+- Ölçüm: programın daha önce görmediği 2 tribün çekimi maçta, 10 dakikaya 5 klip düşecek şekilde, 17 golün 16'sı ve 27 önemli anın 23'ü listeye girdi. İki maç da bol gollüydü; başka maçta sonuç farklı olabilir.
+- Sınırlar: yalnız **sabit yerde duran, dönen tribün kamerası** içindir; saha oturmazsa liste vermez, nedenini yazar. Skoru, ofsaytı, iptal edilen golü bilmez; "gol olabilir" anları izleyip doğrulayın.
+- Gerekenler: RF-DETR saha noktaları (`--pitch-keypoint-source rfdetr`) ve `models/football_key_moments_v7.joblib`. Uzun sürer; NVIDIA ekran kartı önerilir.
 
 Mevcut takip verisinden (CSV veya SQLite `.db`) videoyu tekrar çalıştırmadan bağımsız analiz üretmek için:
 ```bash

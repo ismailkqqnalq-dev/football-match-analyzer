@@ -142,6 +142,11 @@ def _extract_tactics(run_dir: str) -> Dict[str, Any]:
     }
 
 
+def _extract_key_moments(run_dir: str) -> Optional[Dict[str, Any]]:
+    """Önemli an listesi (modules/key_moments); çalıştırılmadıysa None."""
+    return _read_tactic_json(run_dir, os.path.join("key_moments", "key_moments.json"))
+
+
 def _compact_team_shape(team_shape: Dict[str, Any]) -> Dict[str, Any]:
     """Takım şekli sözlüğünden rapor için gerekli hafif alanları seçer (ham kare listelerini daraltır)."""
     if not isinstance(team_shape, dict):
@@ -407,6 +412,9 @@ def build_report_payload(run_dir: str, tv_dir: Optional[str] = None) -> Dict[str
         "player_cards": cards["player_cards"],
         "match_plan": _read_tactic_json(run_dir, _PLAN_FILENAME),
     }
+    key_moments = _extract_key_moments(run_dir)
+    if key_moments is not None:
+        payload["key_moments"] = key_moments
     return _strip_urls(payload)
 
 

@@ -219,6 +219,7 @@ __marimo__/
 # Buyuk dosyalar ve videolar
 *.pt
 *.pth
+*.joblib
 *.mp4
 *.avi
 

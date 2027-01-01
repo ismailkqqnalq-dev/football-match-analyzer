@@ -49,6 +49,7 @@ from modules.pitch_calibrator import (
 from modules.pitch_keypoint_runner import prepare_pitch_keypoints
 from modules.rfdetr_pitch_calibrator import RFDETRPitchCalibrator
 from modules.data_exporter import DataExporter
+from modules.key_moments.runner import parse_clock
 from modules.match_analytics import MatchAnalyzer
 from modules.ml_analyzer import MLAnalyzer
 from modules.security import SecurityViolationError
@@ -168,6 +169,14 @@ def parse_args(argv=None):
     parser.add_argument(
         "--no-homography-log", action="store_true",
         help="Kare bazında kalibrasyon kaydını (homography_log.csv) yazmayı atla"
+    )
+    parser.add_argument(
+        "--key-moments", action=argparse.BooleanOptionalAction, default=None,
+        help="Maç bitince golleri ve önemli anları bulup kısa klipler kes (varsayılan: config.KEY_MOMENTS_ENABLED)"
+    )
+    parser.add_argument(
+        "--second-half-start", type=parse_clock, default=None,
+        help="Önemli anlar için ikinci yarının videoda başladığı an (dk:sn); verilmezse kaydın ortası sayılır"
     )
     return parser.parse_args(argv)
 
@@ -676,6 +685,16 @@ def main():
                     )
                 else:
                     print("Tempo & Anomali -> Saha kalibrasyonu gerekli.")
+
+            key_moments_on = getattr(args, "key_moments", None)
+            if config.KEY_MOMENTS_ENABLED if key_moments_on is None else key_moments_on:
+                from modules.key_moments.runner import run_key_moments
+
+                run_key_moments(
+                    args.input, export_dir,
+                    getattr(args, "ptz_keypoints_json", None) or getattr(args, "pitch_keypoints_json", None),
+                    getattr(args, "second_half_start", None),
+                )
 
             if analytics_summary is not None:
                 try:
