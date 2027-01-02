@@ -320,7 +320,14 @@ def main():
     # Top yolu ve son takımlar maç bitince belli olduğu için video, ondan sonra tek geçişte yazılır (modules/deferred_video.py)
     # Sabit kamera: saha konumu maç bitince baştan hesaplanır (modules/ptz_pitch.py)
     ptz_on = bool(config.PITCH_FIXED_CAMERA_ENABLED and (enable_csv or enable_sql))
-    defer_video = bool(output_video_path and (ball_path_on or ptz_on or (recluster_on and (enable_csv or enable_sql))))
+    relabel_on = bool(config.TEAM_RELABEL_ENABLED and (enable_csv or enable_sql))
+    crop_collector = None
+    if relabel_on:
+        from modules.team_relabeler import CropCollector
+
+        crop_collector = CropCollector()
+    defer_video = bool(output_video_path and (
+        ball_path_on or ptz_on or relabel_on or (recluster_on and (enable_csv or enable_sql))))
     annot_spool = None
 
     vp_kwargs = {"frame_step": frame_step} if frame_step > 1 else {}
@@ -415,6 +422,8 @@ def main():
                 # 6) Forma rengine göre Takım A / Takım B / Hakem / Kaleci ata -- Adım 4
                 team_classifier.frame_idx = frame_idx
                 team_classifier.assign_teams(tracked_players, frame)
+                if crop_collector is not None:
+                    crop_collector.add(frame_idx, tracked_players, frame)
 
                 # A2-2: bu karede kullanılan efektif tabloyu ve kalibrasyon kararını kaydet
                 if homography_log is not None:
@@ -494,6 +503,12 @@ def main():
                 if ptz is not None:
                     ptz.reposition(exporter.records)
                     exporter.clear_frame_blend_shifts()
+            relabels = {}
+            if crop_collector is not None:  # yeni saha konumundan sonra, takım okuyan adımlardan önce
+                from modules.team_relabeler import apply_labels, relabel_export
+
+                relabels = relabel_export(crop_collector, exporter, csv_out_path, sql_out_path,
+                                          team_classifier.track_splits if recluster_on else {})
             if ball_collector is not None and (csv_out_path or sql_out_path):
                 from modules.ball_path import apply_ball_path_export_dir
 
@@ -519,6 +534,8 @@ def main():
                              for f, d, n, m in annot_spool)
                     if ptz is not None:  # minimap yeni konumu göstersin
                         spool = ((f, ptz.reposition(d, f), n, m) for f, d, n, m in spool)
+                    if relabels:
+                        spool = ((f, apply_labels(d, f, relabels), n, m) for f, d, n, m in spool)
                     render_final_video(out_vp, spool, balls, transformer)
             stitch_on = config.TRACK_STITCH_ENABLED if args.track_stitch is None else args.track_stitch
             if stitch_on and (csv_out_path or sql_out_path):
