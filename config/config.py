@@ -410,8 +410,9 @@ TEAM_CLASSIFIER_GK_MIN_KIT_RATIO = 0.7
 
 # True: video bitince takım/hakem etiketleri, bütün kişilerin küçük görüntülerinden gözetimsiz olarak baştan
 # bulunur (modules/team_relabeler.py). Koyu formalıların "referee" yazılmasını düzeltir: 6 görülmemiş maçta takım
-# doğruluğu %72 -> %97,3. Gerçek hakem/kalecinin %74'ü yine bir takıma yazılıyor. İlk çalıştırmada ResNet18
-# ağırlığı indirilir. Varsayılan KAPALI: ürün akışında (her izden, tam çözünürlükten kesit) ayrıca sınanmadı.
+# doğruluğu %72 -> %97,3. Hakem satırları yalnız saha içinde aynı anda birden çok "hakem" görünüyorsa takıma
+# çevrilir (saha konumu gerekir); o maçlarda gerçek hakem de bir takıma yazılabilir. İlk çalıştırmada ResNet18
+# ağırlığı indirilir. Varsayılan KAPALI.
 TEAM_RELABEL_ENABLED = False
 TEAM_RELABEL_SAMPLE_STRIDE = 5   # kaç işlenen karede bir kesit alınır
 TEAM_RELABEL_MAX_CROPS = 120000  # bellek sınırı (~400 MB kesit); dolunca kareler seyreltilir, adım ikiye katlanır

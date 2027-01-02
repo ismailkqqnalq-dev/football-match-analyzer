@@ -29,7 +29,7 @@ def _crop(color, rng):
     return np.clip(img + rng.normal(0, 8, img.shape) + rng.normal(0, 6, 3), 0, 255).astype(np.uint8)
 
 
-def _match():
+def _match(fake_refs=FAKE_REFS):
     """Her oyuncu maçın yarısında bir iz, öteki yarısında başka iz numarasıyla; karede 22 oyuncu + 1 hakem."""
     rng = np.random.default_rng(0)
     crops, frames, tids, rows = [], [], [], []
@@ -38,14 +38,14 @@ def _match():
         for p in list(range(22)) + [REF_TID]:
             tid = p if p == REF_TID else p + 22 * half
             color = YELLOW if p == REF_TID else (RED if p < 11 else BLUE)
-            cls = "referee" if p == REF_TID or p in FAKE_REFS else "player"
+            cls = "referee" if p == REF_TID or p in fake_refs else "player"
             team = "Referee" if cls == "referee" else ("Team A" if color == BLUE else "Team B")
             crops.append(_crop(color, rng))
             frames.append(f)
             tids.append(tid)
-            rows.append((f, str(tid), cls, team, 100.0, 180.0, True))
-        rows.append((f, "ball", "ball", None, 0.0, 5.0, True))
-    table = pd.DataFrame(rows, columns=tr._TABLE_COLUMNS)
+            rows.append((f, str(tid), cls, team, 100.0, 180.0, True, 50.0, 30.0))
+        rows.append((f, "ball", "ball", None, 0.0, 5.0, True, 50.0, 30.0))
+    table = pd.DataFrame(rows, columns=tr._EXPORT_COLUMNS)
     return np.stack(crops), np.array(frames), np.array(tids), table
 
 
@@ -67,10 +67,26 @@ def test_fake_referees_return_to_their_team_and_real_one_stays_out():
 def test_product_labels_keep_team_names_and_goalkeepers():
     crops, frames, tids, table = _match()
     table.loc[table.track_id == "0", ["class_name", "team"]] = ["goalkeeper", "Goalkeeper"]
-    labels = tr._product_labels(table, tr.relabel(crops, frames, tids, table), set(tids.tolist()))
+    labels = tr._product_labels(table, tr.relabel(crops, frames, tids, table))
     assert (0, str(REF_TID)) not in labels and not any(tid == "0" for _, tid in labels)
     assert labels[0, "11"] == ("Team A", "player")  # koyu mavi eskiden de "Team A" idi: adlar korunur
     assert (0, "1") not in labels  # doğru yazılmış satır değişmez
+
+
+def test_referee_rows_stay_when_the_detector_finds_a_single_referee():
+    crops, frames, tids, table = _match(fake_refs=())
+    fixed = tr.relabel(crops, frames, tids, table)
+    fixed.loc[fixed.track_id == str(REF_TID), "team"] = "Team A"  # yöntem gerçek hakemi takıma yazsa bile
+    fixed.loc[fixed.track_id == "3", "team"] = "Other"            # kaleci gibi: iki takıma da uymuyor
+    table.loc[table.track_id == "1", "team"] = "Team A"           # yanlış takım yine düzelir
+    labels = tr._product_labels(table, fixed)
+    assert {tid for _, tid in labels} == {"1"} and set(labels.values()) == {("Team B", "player")}
+
+
+def test_referee_rows_stay_without_pitch_positions():
+    crops, frames, tids, table = _match()
+    table[["pitch_x", "pitch_y"]] = None  # kalibrasyonsuz maç: sahte hakem kanıtlanamaz
+    assert tr._product_labels(table, tr.relabel(crops, frames, tids, table)) == {}
 
 
 class _Collector:
@@ -86,7 +102,8 @@ def _export(tmp_path, table, flush_interval):
                       enable_csv=True, enable_sql=True)
     for f, group in table.groupby("frame_idx"):
         ex.append_frame_data(f, [{"track_id": r.track_id, "class_name": r.class_name, "team": r.team,
-                                  "bbox": [0, 100, 40, 180], "confidence": 0.9, "on_pitch": True}
+                                  "bbox": [0, 100, 40, 180], "confidence": 0.9, "on_pitch": True,
+                                  "pitch_x": r.pitch_x, "pitch_y": r.pitch_y}
                                  for r in group.itertuples()])
     ex.postprocess(team_map={})
     return ex, ex.export_to_csv(), ex.export_to_sql()
@@ -152,10 +169,11 @@ def test_default_off_and_main_never_touches_the_relabeler(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("flush_interval", [0, 5])
 def test_main_writes_corrected_labels_to_csv_and_video(tmp_path, monkeypatch, flush_interval):
-    """Bağlantı sınaması: sayısal çekirdek taklit; turuncu iz (5) "Other" olur."""
+    """Bağlantı sınaması: sayısal çekirdek taklit; 1-4 ile 6-10 iki takım, turuncu iz (5) "Other" (eski etiketi kalır)."""
     def fake(crops, frames, tid, table):
         out = table.copy()
-        out.loc[out.track_id.astype(str) == "5", "team"] = "Other"
+        ids = pd.to_numeric(out.track_id, errors="coerce")
+        out.loc[ids < 5, "team"], out.loc[ids == 5, "team"], out.loc[ids > 5, "team"] = "Team A", "Other", "Team B"
         return out
 
     monkeypatch.setattr(config, "TEAM_RELABEL_ENABLED", True)
@@ -164,6 +182,8 @@ def test_main_writes_corrected_labels_to_csv_and_video(tmp_path, monkeypatch, fl
     monkeypatch.setattr(tr, "MIN_TRACKS", 1)
     monkeypatch.setattr(tr, "relabel", fake)
     df, _, drawn = _run_main(tmp_path, monkeypatch, flush_interval)
-    five = df[df.track_id == 5]
-    assert set(five.team) == {"Referee"} and set(five.class_name) == {"referee"}
-    assert len(drawn) == N_FRAMES and all(d[5] == "Referee" for d in drawn)
+    teams = df.groupby("track_id").team.agg(lambda s: "/".join(sorted(set(s)))).to_dict()
+    left, right = {teams[t] for t in range(1, 5)}, {teams[t] for t in range(6, 11)}
+    assert len(left) == len(right) == 1 and left | right == {"Team A", "Team B"}
+    assert set(df[df.track_id == 5].class_name) == {"player"}
+    assert len(drawn) == N_FRAMES and all(d[t] == teams[t] for d in drawn for t in (1, 10))

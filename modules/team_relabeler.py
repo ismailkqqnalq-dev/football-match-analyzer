@@ -6,6 +6,8 @@ küçük oyuncu kesitleriyle iki takım maç bitince baştan bulunur:
     1) renk + hazır ağırlıklı ResNet18 özetiyle iki dengeli takım tohumu (azınlık kümeler soyulur),
     2) iki turlu öz-etiketleme, ardından iz boyunca Viterbi (numara kayarsa iz ikiye bölünür),
     3) iki takıma da uymayan ve sahada aynı anda az görülen izler "Other" (hakem/kaleci/kenar).
+Ürüne yalnız iki takımdan birine bağlanan satırlar yazılır; "Other" eski etiketi değiştirmez. Hakem satırları da
+ancak maçta sahte hakem varsa (saha içinde aynı anda birden çok "hakem") takıma çevrilir.
 
 Sayısal yöntem ve sabitler 6 ayar maçında seçilip donduruldu; 6 görülmemiş maçta takım doğruluğu
 %72 -> %97,3 (sınav 540p videodan, top çevresindeki kesitlerle yapıldı). Sabitleri değiştirmek o ölçümü geçersiz kılar.
@@ -38,9 +40,15 @@ MAX_PLAYERS_PER_TEAM = 11
 MIN_CROPS = 1000
 MIN_TRACKS = 30                 # en az 5 kesiti olan iz sayısı
 
+# Saha içinde tek orta hakem olur. Çizgilerden bu kadar içeride görülen "hakem" sayısının kare ortancası sınıra
+# ulaşmıyorsa dedektör hakemi doğru buluyor demektir ve hakem satırlarına dokunulmaz.
+REFEREE_LINE_MARGIN_M = 3.0
+MIN_FALSE_REFEREE_MEDIAN = 2
+
 TEAMS = ["Team A", "Team B"]
 _SWAP = {"Team A": "Team B", "Team B": "Team A"}
 _TABLE_COLUMNS = ["frame_idx", "track_id", "class_name", "team", "bbox_y1", "bbox_y2", "on_pitch"]
+_EXPORT_COLUMNS = _TABLE_COLUMNS + ["pitch_x", "pitch_y"]
 
 Labels = Dict[Tuple[int, str], Tuple[str, str]]  # (kare, iz) -> (team, class_name)
 
@@ -463,12 +471,22 @@ def relabel(crops: np.ndarray, frames: np.ndarray, tid: np.ndarray, table: pd.Da
     return out
 
 
-def _product_labels(table: pd.DataFrame, fixed: pd.DataFrame, cropped: set) -> Labels:
+def _has_false_referees(table: pd.DataFrame) -> bool:
+    """Saha içinde aynı anda birden çok "hakem" mi görünüyor? (koyu formalı oyuncular hakem sanılıyor)"""
+    m = REFEREE_LINE_MARGIN_M
+    inside = (table["class_name"].eq("referee")
+              & pd.to_numeric(table["pitch_x"], errors="coerce").between(m, config.PITCH_LENGTH_M - m)
+              & pd.to_numeric(table["pitch_y"], errors="coerce").between(m, config.PITCH_WIDTH_M - m))
+    per_frame = inside.groupby(table["frame_idx"]).sum()
+    return bool(len(per_frame)) and per_frame.median() >= MIN_FALSE_REFEREE_MEDIAN
+
+
+def _product_labels(table: pd.DataFrame, fixed: pd.DataFrame) -> Labels:
     """
-    `relabel` çıktısını ürünün diline çevirir. "Other" -> team="Referee", class_name="referee" (analiz, ML,
-    diziliş ve önemli anlar süzgeçleri bu ikiliyi zaten dışarıda tutuyor; yeni bir "Other" değeri üçüncü takım
-    sanılırdı). Dedektörün kaleci dediği satırlara dokunulmaz: kaleci forması iki takıma da uymaz, takımını ürün
-    konumdan bulur. Kesiti olmayan iz için "Other" kanıt değildir. A/B adları eskisiyle aynı kalır.
+    `relabel` çıktısını ürünün diline çevirir; yalnız iki takımdan birine bağlanan satırlar değişir.
+    "Other" kararı eski etiketi değiştirmez: o kümede hakemle birlikte kaleciler de var, hangisi olduğu bilinmiyor.
+    Hakem satırı yalnız maçta sahte hakem varsa takıma çevrilir (`_has_false_referees`), yoksa gerçek hakem
+    takıma yazılırdı. Dedektörün kaleci dediği satırlara dokunulmaz. A/B adları eskisiyle aynı kalır.
     """
     person = (table["class_name"] != config.BALL_CLASS_NAME) & (table["class_name"] != "goalkeeper")
     person &= pd.to_numeric(table["track_id"], errors="coerce").notna()
@@ -482,18 +500,14 @@ def _product_labels(table: pd.DataFrame, fixed: pd.DataFrame, cropped: set) -> L
     if share < config.TEAM_CLASSIFIER_MIN_TEAM_SHARE:
         raise ValueError(f"iki takım ayrışmadı (küçük takım payı %{100 * share:.0f})")
 
+    usable = new.isin(TEAMS)
+    if not _has_false_referees(table):
+        usable &= table.loc[person, "class_name"].ne("referee") & old.ne("Referee")
+
     labels: Labels = {}  # yalnız değişen satırlar
-    columns = (table.loc[person, c] for c in ("frame_idx", "track_id", "class_name"))
-    for frame_idx, track_id, cls, before, team in zip(*columns, old, new):
-        tid = int(float(track_id))
-        if team in TEAMS:
-            label = (team, "player")
-        elif tid in cropped:
-            label = ("Referee", "referee")
-        else:
-            continue
-        if label != (before, cls):
-            labels[int(frame_idx), str(tid)] = label
+    changed = new.index[usable & (new.ne(old) | table.loc[person, "class_name"].ne("player"))]
+    for frame_idx, track_id, team in zip(table.loc[changed, "frame_idx"], table.loc[changed, "track_id"], new[changed]):
+        labels[int(frame_idx), str(int(float(track_id)))] = (team, "player")
     return labels
 
 
@@ -523,24 +537,22 @@ def relabel_export(collector: CropCollector, exporter, csv_path: Optional[str], 
             raise ValueError(f"kesit az ({len(crops)} kesit, {enough} iz)")
 
         if csv_path:
-            table = pd.read_csv(csv_path, usecols=_TABLE_COLUMNS, low_memory=False)
+            table = pd.read_csv(csv_path, usecols=_EXPORT_COLUMNS, low_memory=False)
         else:
             import sqlite3
 
             conn = sqlite3.connect(sql_path)
             try:
                 table = pd.read_sql_query(
-                    f'SELECT {", ".join(_TABLE_COLUMNS)} FROM "{config.EXPORT_SQL_TABLE_NAME}"', conn)
+                    f'SELECT {", ".join(_EXPORT_COLUMNS)} FROM "{config.EXPORT_SQL_TABLE_NAME}"', conn)
             finally:
                 conn.close()
         fixed = relabel(crops, frames, tid, table)
-        labels = _product_labels(table, fixed, set(tid.tolist()))
+        labels = _product_labels(table, fixed)
         exporter.relabel_rows(labels, csv_path, sql_path)
     except Exception as exc:
         reason = " ".join(str(exc).split())[:200] or type(exc).__name__
         print(f"[Takım Düzeltme] UYARI: uygulanamadı, eski etiketler korundu: {reason}")
         return {}
-    referees = sum(team == "Referee" for team, _ in labels.values())
-    print(f"[Takım Düzeltme] {len(crops)} kesit; {len(labels) - referees} satır takıma, "
-          f"{referees} satır hakem/diğere çevrildi.")
+    print(f"[Takım Düzeltme] {len(crops)} kesit; {len(labels)} satırın takımı düzeltildi.")
     return labels
