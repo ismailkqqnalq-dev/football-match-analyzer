@@ -408,6 +408,14 @@ TEAM_CLASSIFIER_GK_SIDE_MARGIN = 0.15     # o karelerin en az %65'i aynı takım
 TEAM_CLASSIFIER_GK_MIN_KIT_DISTANCE = 15.0
 TEAM_CLASSIFIER_GK_MIN_KIT_RATIO = 0.7
 
+# True: video bitince takım/hakem etiketleri, bütün kişilerin küçük görüntülerinden gözetimsiz olarak baştan
+# bulunur (modules/team_relabeler.py). Koyu formalıların "referee" yazılmasını düzeltir: 6 görülmemiş maçta takım
+# doğruluğu %72 -> %97,3. Gerçek hakem/kalecinin %74'ü yine bir takıma yazılıyor. İlk çalıştırmada ResNet18
+# ağırlığı indirilir. Varsayılan KAPALI: ürün akışında (her izden, tam çözünürlükten kesit) ayrıca sınanmadı.
+TEAM_RELABEL_ENABLED = False
+TEAM_RELABEL_SAMPLE_STRIDE = 5   # kaç işlenen karede bir kesit alınır
+TEAM_RELABEL_MAX_CROPS = 120000  # bellek sınırı (~400 MB kesit); dolunca kareler seyreltilir, adım ikiye katlanır
+
 # K-Means'i "fit" etmeden (eğitmeden) önce en az kaç FARKLI oyuncunun (track_id)
 # forma rengi örneği toplanmalı? Çok erken fit edersek (örn. sadece 2-3 oyuncu
 # görülmüşken), kümeler yanlış oturur ve tüm maç boyunca yanlış takım

@@ -933,6 +933,46 @@ class DataExporter:
             os.replace(tmp_csv, self._active_csv_path)
 
     # ----------------------------------------------------------------
+    def relabel_rows(self, labels: Dict[Tuple[int, str], Tuple[str, str]],
+                     csv_path: Optional[str] = None, sql_path: Optional[str] = None) -> None:
+        """
+        `labels`: (frame_idx, track_id) -> (team, class_name). Bellekteki kayıtları ve dışa aktarılmış
+        CSV/SQLite dosyalarını yerinde günceller (bkz. `modules/team_relabeler.py`).
+        """
+        for rec in self.records:
+            label = labels.get((int(rec["frame_idx"]), str(rec.get("track_id"))))
+            if label is not None:
+                rec["team"], rec["class_name"] = label
+        tmp_csv = f"{csv_path}.tmp_patch" if csv_path else None
+        if tmp_csv:  # önce geçici dosya: okuma/yazma hatasında CSV de veritabanı da eski kalır
+            with (
+                open(csv_path, "r", encoding="utf-8", newline="") as fin,
+                open(tmp_csv, "w", encoding="utf-8", newline="") as fout,
+            ):
+                reader = csv.DictReader(fin)
+                writer = csv.DictWriter(fout, reader.fieldnames, lineterminator="\n")
+                writer.writeheader()
+                for row in reader:
+                    label = labels.get((int(row["frame_idx"]), row["track_id"]))
+                    if label is not None:
+                        row["team"], row["class_name"] = label
+                    writer.writerow(row)
+        if sql_path:
+            table = self._active_table_name or self._get_table_name()
+            conn = sqlite3.connect(sql_path)
+            try:
+                with conn:
+                    self._create_sql_indexes(conn, table)
+                    conn.executemany(
+                        f'UPDATE "{table}" SET team = ?, class_name = ? WHERE track_id = ? AND frame_idx = ?',
+                        [(team, cls, tid, frame) for (frame, tid), (team, cls) in labels.items()],
+                    )
+            finally:
+                conn.close()
+        if tmp_csv:
+            os.replace(tmp_csv, csv_path)
+
+    # ----------------------------------------------------------------
     def _finalize_stream(self, team_map: Optional[Dict] = None) -> Dict[str, int]:
         interpolated_tail = self._interpolate_ball_in_buffer(self.max_ball_gap)
         total_interpolated = self._pre_flushed_ball_interp_count + interpolated_tail
